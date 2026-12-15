@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "lint:ox": "oxlint src"
+    "lint:ox": "oxlint src",
+    "test": "node --no-warnings --test \"src/game/spec/tests/*.test.ts\""
   },
   "dependencies": {
     "@solana/web3.js": "^1.98.0",
