@@ -9,7 +9,8 @@ anyone can check it.
 import { ... } from "@/game/spec";
 ```
 
-**Node >= 22.18** is needed to run the tests (TypeScript type stripping, `web/package.json` `engines`).
+**Node 22.x** runs the tests (TypeScript type stripping needs 22.18 or later; `web/package.json` `engines` pins `22.x`
+so hosting does not jump to a newer major).
 
 ## The flow in one picture
 
