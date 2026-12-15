@@ -51,7 +51,7 @@ export const TIER_CONFIG: Record<Tier, TierConfig> = {
     seedReturnMax: 2,
     maxHarvests: 1,
     mintFeeCoins: 200,
-    badgeClass: "bg-stone-700 text-stone-200 border-stone-500",
+    badgeClass: "bg-stone-100 text-stone-700 border-stone-400",
     glowHex: "#a8a29e",
   },
   Uncommon: {
@@ -68,7 +68,7 @@ export const TIER_CONFIG: Record<Tier, TierConfig> = {
     seedReturnMax: 1,
     maxHarvests: 1,
     mintFeeCoins: 300,
-    badgeClass: "bg-emerald-900/90 text-emerald-200 border-emerald-500",
+    badgeClass: "bg-lime-50 text-forest border-leaf",
     glowHex: "#34d399",
   },
   Rare: {
@@ -85,7 +85,7 @@ export const TIER_CONFIG: Record<Tier, TierConfig> = {
     seedReturnMax: 1,
     maxHarvests: 1,
     mintFeeCoins: 450,
-    badgeClass: "bg-sky-900/90 text-sky-200 border-sky-400",
+    badgeClass: "bg-sky-50 text-sky-800 border-sky-400",
     glowHex: "#38bdf8",
   },
   Epic: {
@@ -102,7 +102,7 @@ export const TIER_CONFIG: Record<Tier, TierConfig> = {
     seedReturnMax: 1,
     maxHarvests: 3,
     mintFeeCoins: 700,
-    badgeClass: "bg-purple-900/90 text-purple-200 border-purple-400",
+    badgeClass: "bg-violet-50 text-violet-800 border-violet-400",
     glowHex: "#c084fc",
   },
   Legendary: {
@@ -119,7 +119,7 @@ export const TIER_CONFIG: Record<Tier, TierConfig> = {
     seedReturnMax: 1,
     maxHarvests: 3,
     mintFeeCoins: 1150,
-    badgeClass: "bg-amber-900/90 text-amber-200 border-amber-400",
+    badgeClass: "bg-amber-50 text-amber-800 border-gold",
     glowHex: "#fbbf24",
   },
   Mythic: {
@@ -136,7 +136,7 @@ export const TIER_CONFIG: Record<Tier, TierConfig> = {
     seedReturnMax: 0,
     maxHarvests: 3,
     mintFeeCoins: 3200,
-    badgeClass: "bg-rose-950/95 text-rose-200 border-rose-400",
+    badgeClass: "bg-gradient-to-r from-pink-100 via-violet-100 to-sky-100 text-fuchsia-800 border-fuchsia-400",
     glowHex: "#fb7185",
   },
 };
@@ -292,11 +292,11 @@ export const QUALITY_CONFIG: Record<
   QualityStars,
   { label: string; mult: number; baseChance: number; color: string }
 > = {
-  1: { label: "Bruised", mult: 0.6, baseChance: 0.38, color: "#a8a29e" },
-  2: { label: "Fresh", mult: 1.0, baseChance: 0.32, color: "#4ade80" },
-  3: { label: "Fine", mult: 1.6, baseChance: 0.19, color: "#38bdf8" },
-  4: { label: "Excellent", mult: 3.0, baseChance: 0.09, color: "#c084fc" },
-  5: { label: "Perfect", mult: 8.0, baseChance: 0.02, color: "#fbbf24" },
+  1: { label: "Bruised", mult: 0.6, baseChance: 0.38, color: "#8a7b6a" },
+  2: { label: "Fresh", mult: 1.0, baseChance: 0.32, color: "#247a55" },
+  3: { label: "Fine", mult: 1.6, baseChance: 0.19, color: "#2b78b0" },
+  4: { label: "Excellent", mult: 3.0, baseChance: 0.09, color: "#7f47b8" },
+  5: { label: "Perfect", mult: 8.0, baseChance: 0.02, color: "#b07c00" },
 };
 
 export const MUTATION_CONFIG: Record<
@@ -313,46 +313,42 @@ export const MUTATION_CONFIG: Record<
 
 export const WEATHER_CONFIG: Record<
   WeatherType,
-  { label: string; desc: string; mutation: MutationType; chance: number; bgClass: string }
+  { label: string; desc: string; mutation: MutationType; chance: number }
 > = {
   Clear: {
     label: "Sunny Clear",
     desc: "Calm breeze — Golden (2%) or Rainbow (0.3%)",
     mutation: "None",
     chance: 0,
-    bgClass: "from-emerald-950 via-teal-950 to-slate-950",
   },
   Rain: {
     label: "Monsoon Rain",
     desc: "40% Wet mutation (×2 value)",
     mutation: "Wet",
     chance: 0.4,
-    bgClass: "from-sky-950 via-slate-900 to-emerald-950",
   },
   Snow: {
     label: "Frostfall",
     desc: "35% Frozen mutation (×3 value)",
     mutation: "Frozen",
     chance: 0.35,
-    bgClass: "from-cyan-950 via-slate-900 to-indigo-950",
   },
   Meteor: {
     label: "Meteor Shower",
     desc: "30% Starlit mutation (×10 value!)",
     mutation: "Starlit",
     chance: 0.3,
-    bgClass: "from-indigo-950 via-purple-950 to-slate-950",
   },
   SolarFlare: {
     label: "Solana Solar Flare",
     desc: "55% Starlit (×10) + boosted Golden/Rainbow!",
     mutation: "Starlit",
     chance: 0.55,
-    bgClass: "from-fuchsia-950 via-violet-950 to-teal-950",
   },
 };
 
-export const POT_UNLOCK_COSTS = [0, 0, 0, 120, 400, 1200];
+// Two shelves of 4 pots: 4 open, the rest bought with coins.
+export const POT_UNLOCK_COSTS = [0, 0, 0, 0, 150, 300, 600, 1200];
 
 export function findRecipe(speciesA: string, speciesB: string): string | null {
   for (const r of RECIPES) {

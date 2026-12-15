@@ -159,45 +159,60 @@ export function UsdtShopPanel({
     }
   };
 
+  const busy = Boolean(busyMsg);
+  const boosters = [
+    {
+      type: 1 as const,
+      title: "Summon meteor shower",
+      detail: "Starlit weather now — ×10 fruit mutations",
+      price: "0.05",
+    },
+    {
+      type: 3 as const,
+      title: `Mystery rare seed pod`,
+      detail: `${IS_MAINNET ? "Durian Entropy" : "On-chain RNG"} roll: Rare → Mythic Heritage Seed NFT`,
+      price: "0.05",
+    },
+    {
+      type: 2 as const,
+      title: "Unlock next garden pot",
+      detail: "Adds a pot to your shelves",
+      price: "0.10",
+    },
+  ];
+
   return (
-    <div className="space-y-3 rounded-xl border border-teal-400/35 bg-teal-950/35 p-3">
+    <div className="panel space-y-2.5 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-xs font-extrabold uppercase tracking-wider text-teal-200">
-            USDT Greenhouse Shop (+250 Bonus)
-          </h3>
-          <p className="text-[10px] text-teal-100/75">
-            {IS_MAINNET
-              ? "Real Bridged USDT (6 dec) on KUB Mainnet"
-              : "6-dec Tether-exact MockUSDT on KUB Testnet"}
+          <h3 className="panel-title">USDT greenhouse</h3>
+          <p className="mt-0.5 text-[11px] text-ink-soft">
+            {IS_MAINNET ? "Bridged USDT on KUB Mainnet" : "Test USDT on KUB Testnet"}
           </p>
         </div>
         {kubAddress ? (
-          <div className="rounded-full border border-teal-400/40 bg-teal-500/20 px-2.5 py-0.5 text-xs font-bold text-teal-100">
+          <span className="chip px-2 py-0.5 text-xs font-bold tabular-nums">
             {balances?.usdt ?? "0.00"} USDT
-          </div>
+          </span>
         ) : (
-          <button
-            onClick={onConnectKub}
-            className="pixel-btn rounded-lg bg-teal-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950"
-          >
-            Connect KUB
+          <button type="button" onClick={onConnectKub} className="btn btn-sm btn-soft">
+            <Wallet className="h-3.5 w-3.5" aria-hidden />
+            Connect
           </button>
         )}
       </div>
 
-      {/* KUB -> USDT Quick Swap (Mainnet) OR Test USDT Faucet (Testnet) */}
-      <div className="rounded-lg border border-white/10 bg-slate-950/70 p-2.5">
+      {busy && <BusyNote msg={busyMsg} />}
+
+      <div className="tile p-2.5">
         {IS_MAINNET ? (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1 font-bold text-emerald-200">
-                <ArrowRightLeft className="h-3.5 w-3.5" />
-                KUBLERX 1-Click Swap (KUB → USDT)
+              <span className="flex items-center gap-1 font-bold">
+                <ArrowRightLeft className="h-3.5 w-3.5 text-forest" aria-hidden />
+                KUBLERX swap (KUB → USDT)
               </span>
-              {quotedUsdt && (
-                <span className="text-teal-300">≈ {quotedUsdt} USDT</span>
-              )}
+              {quotedUsdt && <span className="text-ink-soft">≈ {quotedUsdt} USDT</span>}
             </div>
             <div className="flex gap-2">
               <input
@@ -206,26 +221,27 @@ export function UsdtShopPanel({
                 step="0.1"
                 value={swapKub}
                 onChange={(e) => setSwapKub(e.target.value)}
-                className="w-24 rounded-lg border border-white/15 bg-slate-900 px-2 py-1 text-xs text-white"
+                aria-label="KUB amount to swap"
+                className="field w-24"
               />
               <button
+                type="button"
                 onClick={handleSwap}
-                disabled={Boolean(busyMsg)}
-                className="pixel-btn flex-1 rounded-lg bg-emerald-400 px-3 py-1 text-xs font-extrabold text-slate-950 disabled:opacity-40"
+                disabled={busy}
+                className="btn btn-sm btn-forest flex-1"
               >
-                Swap {swapKub} KUB → USDT
+                Swap {swapKub} KUB
               </button>
             </div>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
-            <div className="text-[11px] text-teal-100/80">
-              Testing on KUB Testnet? Grab free 6-dec Test USDT:
-            </div>
+            <span className="text-[11px] text-ink-soft">Testing? Grab free Test USDT.</span>
             <button
+              type="button"
               onClick={handleFaucet}
-              disabled={Boolean(busyMsg)}
-              className="pixel-btn shrink-0 rounded-lg bg-teal-400 px-3 py-1 text-[11px] font-extrabold text-slate-950 disabled:opacity-40"
+              disabled={busy}
+              className="btn btn-sm btn-forest shrink-0"
             >
               +10 Test USDT
             </button>
@@ -233,62 +249,60 @@ export function UsdtShopPanel({
         )}
       </div>
 
-      {/* 3 Real USDT Boosters */}
-      <div className="space-y-2">
-        <button
-          onClick={() => handleBuy(1)}
-          disabled={Boolean(busyMsg)}
-          className="pixel-btn flex w-full items-center justify-between rounded-xl border border-purple-400/35 bg-purple-950/40 px-3 py-2 text-left hover:bg-purple-900/40 disabled:opacity-40"
-        >
-          <div>
-            <div className="text-xs font-bold text-white">
-              🌠 Summon Meteor Shower (×10 Starlit)
-            </div>
-            <div className="text-[10px] text-purple-200/75">
-              Triggers Starlit Weather immediately on your grove
-            </div>
-          </div>
-          <span className="rounded-lg bg-teal-400 px-2 py-1 text-[11px] font-extrabold text-slate-950">
-            0.05 USDT
-          </span>
-        </button>
-
-        <button
-          onClick={() => handleBuy(3)}
-          disabled={Boolean(busyMsg)}
-          className="pixel-btn flex w-full items-center justify-between rounded-xl border border-amber-400/40 bg-amber-950/35 px-3 py-2 text-left hover:bg-amber-900/35 disabled:opacity-40"
-        >
-          <div>
-            <div className="text-xs font-bold text-white">
-              🎲 Mystery Rare Seed Pod ({IS_MAINNET ? "Durian Entropy" : "On-Chain RNG"})
-            </div>
-            <div className="text-[10px] text-amber-200/80">
-              Provably-fair roll: Rare → Mythic Heritage Seed NFT!
-            </div>
-          </div>
-          <span className="rounded-lg bg-amber-400 px-2 py-1 text-[11px] font-extrabold text-slate-950">
-            0.05 USDT
-          </span>
-        </button>
-
-        <button
-          onClick={() => handleBuy(2)}
-          disabled={Boolean(busyMsg)}
-          className="pixel-btn flex w-full items-center justify-between rounded-xl border border-emerald-400/30 bg-emerald-950/35 px-3 py-2 text-left hover:bg-emerald-900/35 disabled:opacity-40"
-        >
-          <div>
-            <div className="text-xs font-bold text-white">
-              🪴 Unlock Next Garden Pot
-            </div>
-            <div className="text-[10px] text-emerald-200/75">
-              Instantly expands your grove capacity with USDT
-            </div>
-          </div>
-          <span className="rounded-lg bg-teal-400 px-2 py-1 text-[11px] font-extrabold text-slate-950">
-            0.10 USDT
-          </span>
-        </button>
+      <div className="space-y-1.5">
+        {boosters.map((b) => (
+          <button
+            key={b.type}
+            type="button"
+            onClick={() => handleBuy(b.type)}
+            disabled={busy}
+            className="tile flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition hover:border-leaf disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <span className="min-w-0">
+              <span className="block text-[13px] font-bold">{b.title}</span>
+              <span className="block text-[11px] text-ink-soft">{b.detail}</span>
+            </span>
+            <span className="btn btn-sm btn-sky pointer-events-none shrink-0">{b.price} USDT</span>
+          </button>
+        ))}
       </div>
+    </div>
+  );
+}
+
+function BusyNote({ msg }: { msg: string }) {
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 rounded-[5px] border-2 border-sky bg-[#eaf6fc] px-3 py-2 text-xs font-semibold text-[#173f55]"
+    >
+      <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+      <span>{msg}</span>
+    </div>
+  );
+}
+
+function SectionCard({
+  icon,
+  title,
+  aside,
+  children,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="panel space-y-2.5 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="panel-title flex items-center gap-1.5">
+          {icon}
+          {title}
+        </h3>
+        {aside}
+      </div>
+      {children}
     </div>
   );
 }
@@ -505,105 +519,94 @@ export function ChainHubPanel({
     }
   };
 
+  const busy = Boolean(busyMsg);
+
   return (
-    <div className="space-y-3.5">
-      {busyMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100">
-          <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
-          <span>{busyMsg}</span>
-        </div>
-      )}
+    <div className="space-y-3">
+      {busy && <BusyNote msg={busyMsg} />}
 
-      {/* 1. KUB WALLET & ECONOMY */}
-      <div className="rounded-xl border border-emerald-400/30 bg-emerald-950/35 p-3 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-200">
-              KUB Chain ({KUB_NET.name} · ID {KUB_NET.id})
-            </div>
-            {kubAddress && (
-              <div className="text-[10px] font-mono text-emerald-300/80">
-                {kubWalletName}: {kubAddress.slice(0, 6)}…{kubAddress.slice(-4)}
-              </div>
-            )}
-          </div>
-          {kubAddress ? (
-            <button
-              onClick={onRefreshBalances}
-              className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-emerald-200 hover:bg-white/10"
-              title="Refresh on-chain balances"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-        </div>
-
+      {/* KUB wallet & GROVE claim */}
+      <SectionCard
+        icon={<Wallet className="h-4 w-4" aria-hidden />}
+        title="KUB wallet"
+        aside={
+          <span className="chip px-1.5 py-0.5 text-[11px] font-semibold">
+            <span
+              className={`h-2 w-2 rounded-full ${kubAddress ? "bg-leaf" : "bg-stone-300"}`}
+              aria-hidden
+            />
+            {KUB_NET.name} · {KUB_NET.id}
+          </span>
+        }
+      >
         {!kubAddress ? (
-          <div className="flex gap-2">
-            <button
-              onClick={onConnectKub}
-              className="pixel-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-400 py-2 text-xs font-extrabold text-slate-950"
-            >
-              <Wallet className="h-3.5 w-3.5" />
-              Connect MetaMask / EVM
-            </button>
-            {process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID && (
-              <button
-                onClick={onConnectKubWC}
-                className="pixel-btn rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200"
-              >
-                KUB Wallet QR
+          <>
+            <p className="text-xs text-ink-soft">
+              Optional — connect to claim GROVE, mint Heritage NFTs and use USDT.
+            </p>
+            <div className="flex gap-2">
+              <button type="button" onClick={onConnectKub} className="btn flex-1">
+                <Wallet className="h-4 w-4" aria-hidden />
+                Connect wallet
               </button>
-            )}
-          </div>
+              {process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID && (
+                <button type="button" onClick={onConnectKubWC} className="btn btn-soft">
+                  KUB Wallet QR
+                </button>
+              )}
+            </div>
+          </>
         ) : (
           <>
-            <div className="grid grid-cols-3 gap-1.5 text-center text-[11px]">
-              <div className="rounded-lg bg-slate-950/70 p-1.5">
-                <div className="text-[9px] text-slate-400">{KUB_NET.symbol}</div>
-                <div className="font-bold text-white">{balances?.kub ?? "—"}</div>
-              </div>
-              <div className="rounded-lg bg-slate-950/70 p-1.5">
-                <div className="text-[9px] text-slate-400">GROVE</div>
-                <div className="font-bold text-amber-300">{balances?.grove ?? "—"}</div>
-              </div>
-              <div className="rounded-lg bg-slate-950/70 p-1.5">
-                <div className="text-[9px] text-slate-400">Heritage NFTs</div>
-                <div className="font-bold text-emerald-300">{balances?.nftCount ?? 0}</div>
-              </div>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate font-mono text-ink-soft">
+                {kubWalletName}: {kubAddress.slice(0, 6)}…{kubAddress.slice(-4)}
+              </span>
+              <button
+                type="button"
+                onClick={onRefreshBalances}
+                className="btn btn-sm btn-soft !px-1.5"
+                aria-label="Refresh balances"
+                title="Refresh balances"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              </button>
             </div>
-
-            <button
-              onClick={handleClaimGrove}
-              disabled={Boolean(busyMsg)}
-              className="pixel-btn flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-400 py-2 text-xs font-extrabold text-slate-950 disabled:opacity-40"
-            >
-              <Coins className="h-3.5 w-3.5" />
-              Claim {Math.max(250, state.unclaimedOnChainCoins)} GROVE On-Chain
+            <div className="grid grid-cols-3 gap-1.5 text-center">
+              {[
+                { label: KUB_NET.symbol, value: balances?.kub ?? "—" },
+                { label: "GROVE", value: balances?.grove ?? "—" },
+                { label: "NFTs", value: String(balances?.nftCount ?? 0) },
+              ].map((b) => (
+                <div key={b.label} className="tile px-1 py-1.5">
+                  <div className="text-sm font-bold tabular-nums">{b.value}</div>
+                  <div className="font-pixel text-[9px] text-ink-soft">{b.label}</div>
+                </div>
+              ))}
+            </div>
+            <button type="button" onClick={handleClaimGrove} disabled={busy} className="btn w-full">
+              <Coins className="h-4 w-4" aria-hidden />
+              Claim {Math.max(250, state.unclaimedOnChainCoins)} GROVE
             </button>
-
             {CONTRACTS.groveGame && (
               <a
                 href={explorerAddressUrl(CONTRACTS.groveGame)}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-1 text-[10px] text-emerald-300/80 hover:underline"
+                className="flex items-center justify-center gap-1 text-[11px] font-semibold text-forest hover:underline"
               >
-                View Game Contract on KubScan <ExternalLink className="h-3 w-3" />
+                Game contract on KubScan <ExternalLink className="h-3 w-3" aria-hidden />
               </a>
             )}
           </>
         )}
-      </div>
+      </SectionCard>
 
-      {/* 2. MINT ELIGIBLE HYBRID AS HERITAGE SEED NFT */}
-      <div className="rounded-xl border border-amber-400/25 bg-slate-900/65 p-3 space-y-2">
-        <div className="text-xs font-bold text-amber-200">
-          Mint Heritage Seed NFT (On-Chain Genome + AI Name)
-        </div>
+      {/* Mint Heritage Seed NFT */}
+      <SectionCard icon={<ShieldCheck className="h-4 w-4" aria-hidden />} title="Heritage seed NFTs">
         {mintableBagSeeds.length === 0 ? (
-          <p className="text-[11px] text-slate-400">
-            Splice 2 seeds in a pot and harvest a hybrid to unlock Heritage NFT minting!
+          <p className="text-xs text-ink-soft">
+            Splice 2 seeds and harvest a hybrid to unlock minting.
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -611,53 +614,43 @@ export function ChainHubPanel({
               const sp = SPECIES_MAP[stack.genome.speciesId];
               if (!sp) return null;
               return (
-                <div
-                  key={stack.key}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-950/70 p-2"
-                >
+                <div key={stack.key} className="tile flex items-center justify-between gap-2 p-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <PixelSeedIcon genome={stack.genome} size={28} />
                     <div className="min-w-0">
-                      <div className="truncate text-xs font-bold text-white">
-                        {stack.genome.cultivarName ?? sp.name}
-                      </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="truncate text-xs font-bold">{stack.genome.cultivarName ?? sp.name}</div>
+                      <div className="text-[10px] text-ink-soft">
                         {sp.tier} · V{stack.genome.v} B{stack.genome.b} L{stack.genome.l}
                       </div>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => handleMintSeed(stack.key, stack.genome)}
-                    disabled={Boolean(busyMsg)}
-                    className="pixel-btn shrink-0 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 disabled:opacity-40"
+                    disabled={busy}
+                    className="btn btn-sm btn-gold shrink-0"
                   >
-                    Mint NFT
+                    Mint
                   </button>
                 </div>
               );
             })}
           </div>
         )}
-      </div>
+      </SectionCard>
 
-      {/* 3. BURN-TO-BREED (DURIAN ENTROPY V2.1) */}
-      <div className="rounded-xl border border-orange-400/30 bg-orange-950/25 p-3 space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-orange-200">
-            <Flame className="h-3.5 w-3.5 text-orange-400" />
-            Burn-to-Breed ({IS_MAINNET ? "Durian Entropy V2.1" : "Testnet Commit-Reveal"})
-          </div>
-          <span className="text-[10px] text-orange-200/70">
-            {ownedNfts.length} NFTs owned
-          </span>
-        </div>
-        {ownedNfts.length < 2 ? (
-          <p className="text-[11px] text-orange-100/70">
-            Mint at least 2 Heritage Seed NFTs (or open Mystery Pods) to Burn-to-Breed a provably-fair upgraded child NFT!
-          </p>
-        ) : (
+      {/* Burn-to-Breed */}
+      <SectionCard
+        icon={<Flame className="h-4 w-4 text-harvest-dark" aria-hidden />}
+        title="Burn-to-breed"
+        aside={<span className="text-[11px] text-ink-soft">{ownedNfts.length} NFTs</span>}
+      >
+        <p className="text-[11px] text-ink-soft">
+          Burn 2 Heritage NFTs for a provably-fair child ({IS_MAINNET ? "Durian Entropy V2.1" : "testnet commit-reveal"}).
+        </p>
+        {ownedNfts.length >= 2 && (
           <>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               {ownedNfts.map((n) => {
                 const sp = SPECIES_MAP[n.genome.speciesId];
                 const isA = breedA === n.tokenId;
@@ -665,48 +658,47 @@ export function ChainHubPanel({
                 return (
                   <div
                     key={n.tokenId}
-                    onClick={() => {
-                      if (isA) setBreedA(0);
-                      else if (isB) setBreedB(0);
-                      else if (!breedA) setBreedA(n.tokenId);
-                      else setBreedB(n.tokenId);
-                    }}
-                    className={`cursor-pointer rounded-lg border p-2 text-[11px] ${
-                      isA || isB
-                        ? "border-orange-400 bg-orange-500/20"
-                        : "border-white/10 bg-slate-950/70 hover:border-orange-400/50"
-                    }`}
+                    className={`tile p-2 text-[11px] ${isA || isB ? "!border-harvest bg-[#fff1df]" : ""}`}
                   >
-                    <div className="flex items-center justify-between font-bold text-white">
-                      <span>#{n.tokenId} {sp?.name}</span>
-                      {(isA || isB) && (
-                        <span className="text-[9px] text-orange-300">
-                          {isA ? "A" : "B"}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isA) setBreedA(0);
+                        else if (isB) setBreedB(0);
+                        else if (!breedA) setBreedA(n.tokenId);
+                        else setBreedB(n.tokenId);
+                      }}
+                      aria-pressed={isA || isB}
+                      className="w-full text-left"
+                    >
+                      <span className="flex items-center justify-between font-bold">
+                        <span className="truncate">
+                          #{n.tokenId} {sp?.name}
                         </span>
-                      )}
-                    </div>
-                    <div className="text-[10px] text-slate-300">
-                      {sp ? TIER_CONFIG[sp.tier].tier : ""} · V{n.genome.v} B{n.genome.b} L{n.genome.l}
-                    </div>
-                    <div className="mt-1 flex items-center justify-between">
+                        {(isA || isB) && (
+                          <span className="font-pixel text-[10px] text-harvest-dark">{isA ? "A" : "B"}</span>
+                        )}
+                      </span>
+                      <span className="block text-[10px] text-ink-soft">
+                        {sp ? TIER_CONFIG[sp.tier].tier : ""} · V{n.genome.v} B{n.genome.b} L{n.genome.l}
+                      </span>
+                    </button>
+                    <div className="mt-1">
                       {n.genome.solanaPassportTx ? (
                         <a
                           href={solscanTxUrl(n.genome.solanaPassportTx)}
                           target="_blank"
                           rel="noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="text-[9px] text-fuchsia-300 underline"
+                          className="text-[10px] font-semibold text-violet-700 underline"
                         >
-                          Solana Passport ✓
+                          Solana passport ✓
                         </a>
                       ) : (
                         <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleStampPassport(n);
-                          }}
-                          disabled={Boolean(busyMsg)}
-                          className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/40"
+                          type="button"
+                          onClick={() => handleStampPassport(n)}
+                          disabled={busy}
+                          className="text-[10px] font-semibold text-violet-700 underline disabled:opacity-50"
                         >
                           Stamp on Solana
                         </button>
@@ -717,104 +709,87 @@ export function ChainHubPanel({
               })}
             </div>
             <button
+              type="button"
               onClick={handleBurnToBreed}
-              disabled={!breedA || !breedB || breedA === breedB || Boolean(busyMsg)}
-              className="pixel-btn w-full rounded-xl bg-gradient-to-r from-orange-400 to-rose-400 py-2 text-xs font-extrabold text-slate-950 disabled:opacity-40"
+              disabled={!breedA || !breedB || breedA === breedB || busy}
+              className="btn w-full"
             >
-              🔥 Burn #{breedA || "?"} + #{breedB || "?"} → Roll Child NFT
+              Burn #{breedA || "?"} + #{breedB || "?"} → roll child
             </button>
           </>
         )}
-      </div>
+      </SectionCard>
 
-      {/* 4. SOLANA CROSS-CHAIN PORTAL (+250 BONUS) */}
-      <div className="rounded-xl border border-fuchsia-400/35 bg-fuchsia-950/30 p-3 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-fuchsia-200">
-              <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" />
-              Solana Cross-Chain Portal (+250 Bonus)
-            </div>
-            <div className="text-[10px] text-fuchsia-200/75">
-              Cluster: <strong>{SOLANA_CLUSTER}</strong> · Phantom / Solflare
-            </div>
-          </div>
-          {solanaAddress ? (
-            <span className="rounded-full bg-fuchsia-500/25 px-2 py-0.5 font-mono text-[10px] text-fuchsia-100">
-              {solanaAddress.slice(0, 4)}…{solanaAddress.slice(-4)} ({solanaBalance} SOL)
+      {/* Solana cross-chain portal */}
+      <SectionCard
+        icon={<Sparkles className="h-4 w-4 text-violet-600" aria-hidden />}
+        title="Solana portal"
+        aside={
+          solanaAddress ? (
+            <span className="chip px-1.5 py-0.5 font-mono text-[10px]">
+              {solanaAddress.slice(0, 4)}…{solanaAddress.slice(-4)} · {solanaBalance} SOL
             </span>
           ) : (
-            <button
-              onClick={onConnectSolana}
-              className="pixel-btn rounded-lg bg-fuchsia-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950"
-            >
+            <button type="button" onClick={onConnectSolana} className="btn btn-sm btn-soft">
               Connect Phantom
             </button>
-          )}
-        </div>
-
-        <p className="text-[11px] text-fuchsia-100/80">
-          Send a verified Solana Memo tx to summon the exclusive{" "}
-          <strong>Solana Sunberry</strong> + <strong>Solar Flare Weather (×10)</strong> into your KUB grove — then mint it as a KUB NFT!
+          )
+        }
+      >
+        <p className="text-[11px] text-ink-soft">
+          A Solana memo tx ({SOLANA_CLUSTER}) summons the <b className="text-ink">Solana Sunberry</b> and
+          Solar Flare weather (×10) — then mint it on KUB.
         </p>
-
-        <div className="flex flex-col gap-2">
+        <button type="button" onClick={handleSolanaSummon} disabled={busy} className="btn btn-sky w-full">
+          Summon Solana Sunberry
+        </button>
+        {lastSolSig && (
           <button
-            onClick={handleSolanaSummon}
-            disabled={Boolean(busyMsg)}
-            className="pixel-btn w-full rounded-xl bg-gradient-to-r from-fuchsia-400 to-purple-400 py-2 text-xs font-extrabold text-slate-950 disabled:opacity-40"
+            type="button"
+            onClick={handleMintSunberryOnKub}
+            disabled={busy}
+            className="btn btn-forest w-full"
           >
-            ☀️ Summon Solana Sunberry + Solar Flare (Phantom)
+            <ShieldCheck className="h-4 w-4" aria-hidden />
+            Mint Sunberry NFT on KUB
           </button>
+        )}
+      </SectionCard>
 
-          {lastSolSig && (
-            <button
-              onClick={handleMintSunberryOnKub}
-              disabled={Boolean(busyMsg)}
-              className="pixel-btn flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/20 py-2 text-xs font-bold text-emerald-100 hover:bg-emerald-500/30"
-            >
-              <ShieldCheck className="h-4 w-4 text-emerald-300" />
-              Bridge Proof → Mint Solana Sunberry NFT on KUB
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 5. LIVE ON-CHAIN TX PROOFS (FOR JUDGES & SUBMISSION) */}
+      {/* On-chain proofs */}
       {(state.kubTxHistory.length > 0 || state.solanaTxHistory.length > 0) && (
-        <div className="rounded-xl border border-white/10 bg-slate-950/75 p-3 space-y-1.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-            Session On-Chain Proofs (KubScan & Solscan)
+        <SectionCard title="Transactions">
+          <div className="space-y-1">
+            {state.kubTxHistory.slice(0, 5).map((tx) => (
+              <a
+                key={tx.hash}
+                href={explorerTxUrl(tx.hash)}
+                target="_blank"
+                rel="noreferrer"
+                className="tile flex items-center justify-between px-2 py-1 text-[11px] hover:border-leaf"
+              >
+                <span className="truncate">KUB · {tx.label}</span>
+                <span className="ml-2 flex shrink-0 items-center gap-1 font-mono text-ink-soft">
+                  {tx.hash.slice(0, 8)}… <ExternalLink className="h-3 w-3" aria-hidden />
+                </span>
+              </a>
+            ))}
+            {state.solanaTxHistory.slice(0, 5).map((tx) => (
+              <a
+                key={tx.sig}
+                href={solscanTxUrl(tx.sig)}
+                target="_blank"
+                rel="noreferrer"
+                className="tile flex items-center justify-between px-2 py-1 text-[11px] hover:border-leaf"
+              >
+                <span className="truncate">SOL · {tx.label}</span>
+                <span className="ml-2 flex shrink-0 items-center gap-1 font-mono text-ink-soft">
+                  {tx.sig.slice(0, 8)}… <ExternalLink className="h-3 w-3" aria-hidden />
+                </span>
+              </a>
+            ))}
           </div>
-          {state.kubTxHistory.slice(0, 5).map((tx) => (
-            <a
-              key={tx.hash}
-              href={explorerTxUrl(tx.hash)}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between rounded bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-200 hover:bg-emerald-500/20"
-            >
-              <span className="truncate">KUB · {tx.label}</span>
-              <span className="ml-2 flex shrink-0 items-center gap-1 font-mono">
-                {tx.hash.slice(0, 8)}… <ExternalLink className="h-3 w-3" />
-              </span>
-            </a>
-          ))}
-          {state.solanaTxHistory.slice(0, 5).map((tx) => (
-            <a
-              key={tx.sig}
-              href={solscanTxUrl(tx.sig)}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between rounded bg-fuchsia-500/10 px-2 py-1 text-[10px] text-fuchsia-200 hover:bg-fuchsia-500/20"
-            >
-              <span className="truncate">SOL · {tx.label}</span>
-              <span className="ml-2 flex shrink-0 items-center gap-1 font-mono">
-                {tx.sig.slice(0, 8)}… <ExternalLink className="h-3 w-3" />
-              </span>
-            </a>
-          ))}
-        </div>
+        </SectionCard>
       )}
     </div>
   );

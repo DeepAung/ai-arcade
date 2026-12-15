@@ -10,8 +10,14 @@ interface PixelTreeProps {
   mode: "empty" | "growing" | "ready" | "withered";
   isHybrid?: boolean;
   mutation?: MutationType;
-  size?: number;
+  /** Pixel size, or a CSS length such as "100%" to fill the parent. */
+  size?: number | string;
+  /** Grey, unpurchased shelf pot. */
+  locked?: boolean;
 }
+
+const TERRACOTTA = { rim: "#c2653c", rimLight: "#e07a4f", body: "#9a4a2a", shine: "#b85a35", base: "#5c2a17" };
+const SLATE_POT = { rim: "#6f6a66", rimLight: "#8b8580", body: "#56514d", shine: "#67615c", base: "#36322f" };
 
 export function PixelTree({
   genome,
@@ -20,7 +26,9 @@ export function PixelTree({
   isHybrid,
   mutation = "None",
   size = 112,
+  locked = false,
 }: PixelTreeProps) {
+  const pot = locked ? SLATE_POT : TERRACOTTA;
   const sp = genome ? SPECIES_MAP[genome.speciesId] : undefined;
   const rawLeaf = LEAF_COLORS[genome?.leafColor ?? sp?.defaultLeaf ?? 0];
   const fruitPal = FRUIT_COLORS[genome?.fruitColor ?? sp?.defaultFruit ?? 0];
@@ -79,15 +87,15 @@ export function PixelTree({
       )}
 
       {/* Terracotta Pixel Pot */}
-      <rect x="6" y="17" width="12" height="2" fill="#c2653c" />
-      <rect x="7" y="17" width="10" height="1" fill="#e07a4f" />
-      <rect x="7" y="19" width="10" height="4" fill="#9a4a2a" />
-      <rect x="8" y="19" width="3" height="3" fill="#b85a35" />
-      <rect x="8" y="23" width="8" height="1" fill="#5c2a17" />
+      <rect x="6" y="17" width="12" height="2" fill={pot.rim} />
+      <rect x="7" y="17" width="10" height="1" fill={pot.rimLight} />
+      <rect x="7" y="19" width="10" height="4" fill={pot.body} />
+      <rect x="8" y="19" width="3" height="3" fill={pot.shine} />
+      <rect x="8" y="23" width="8" height="1" fill={pot.base} />
       {/* Soil */}
-      <rect x="7" y="16" width="10" height="1" fill="#4a2e1f" />
-      <rect x="8" y="16" width="2" height="1" fill="#633e2b" />
-      <rect x="13" y="16" width="2" height="1" fill="#3a2216" />
+      <rect x="7" y="16" width="10" height="1" fill={locked ? "#3d3936" : "#4a2e1f"} />
+      {!locked && <rect x="8" y="16" width="2" height="1" fill="#633e2b" />}
+      {!locked && <rect x="13" y="16" width="2" height="1" fill="#3a2216" />}
 
       {/* Heritage gold rim if NFT */}
       {genome?.heritageTokenId !== undefined && (
@@ -98,10 +106,8 @@ export function PixelTree({
       )}
 
       {/* EMPTY */}
-      {stage === "empty" && (
-        <>
-          <rect x="11" y="15" width="2" height="1" fill="#78523d" opacity="0.6" />
-        </>
+      {stage === "empty" && !locked && (
+        <rect x="11" y="15" width="2" height="1" fill="#78523d" opacity="0.6" />
       )}
 
       {/* WITHERED */}

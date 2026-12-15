@@ -1,0 +1,463 @@
+"use client";
+
+import React from "react";
+import { Coins, Zap } from "lucide-react";
+import { MUTATION_CONFIG, POT_UNLOCK_COSTS, SPECIES_MAP } from "@/game/data";
+import type { PotState, WeatherType } from "@/game/types";
+import { PixelTree } from "./PixelArt";
+import { TierBadge, formatRemaining } from "./ui";
+
+/* ------------------------------------------------------------------ */
+/* Window scene                                                        */
+/* ------------------------------------------------------------------ */
+
+interface ScenePalette {
+  sky: [string, string, string];
+  hills: [string, string, string];
+  tree: string;
+}
+
+const SCENE_PALETTE: Record<WeatherType, ScenePalette> = {
+  Clear: { sky: ["#7cc0e3", "#9ad2ec", "#bfe4f3"], hills: ["#a6d58f", "#79bd69", "#4f9a52"], tree: "#2e6b3f" },
+  Rain: { sky: ["#8a9fae", "#9fb2bf", "#b7c6cf"], hills: ["#8fb57f", "#6aa05c", "#478547"], tree: "#2b5e39" },
+  Snow: { sky: ["#b9cfdc", "#cfdfe8", "#e3edf2"], hills: ["#f4f8f9", "#e1ecef", "#cddde2"], tree: "#3d6f4f" },
+  Meteor: { sky: ["#1e2547", "#2a3463", "#3b4a7d"], hills: ["#3e6b55", "#2f5a45", "#224636"], tree: "#183a2b" },
+  SolarFlare: { sky: ["#f39a38", "#f6b660", "#f9d48c"], hills: ["#a8c77d", "#7fae61", "#548d4a"], tree: "#2f6a3c" },
+};
+
+const GLASS = { x: 45, y: 14, w: 110, h: 62 };
+const STRIPES = Array.from({ length: 25 }, (_, i) => i * 8);
+const FALL_SEEDS = Array.from({ length: 22 }, (_, i) => ({
+  x: GLASS.x + 2 + ((i * 37) % (GLASS.w - 4)),
+  y: (i * 11) % 40,
+}));
+const FALL_OFFSETS = [-40, 0, 40, 80];
+const STARS = [
+  [52, 18], [63, 27], [76, 16], [88, 33], [110, 20], [123, 30], [137, 17], [148, 26], [70, 38], [140, 40], [95, 22],
+] as const;
+const SCENE_TREES = [
+  [58, 53], [72, 59], [126, 50], [141, 57], [90, 57],
+] as const;
+
+function FallingLayer({ kind }: { kind: "rain" | "snow" }) {
+  const rain = kind === "rain";
+  return (
+    <g className={rain ? "weather-fall" : "weather-fall-slow"}>
+      {FALL_OFFSETS.flatMap((off) =>
+        FALL_SEEDS.map((p, i) => (
+          <rect
+            key={`${off}-${i}`}
+            x={p.x}
+            y={p.y + off}
+            width={1}
+            height={rain ? 3 : 1}
+            fill={rain ? "#e6f4fb" : "#ffffff"}
+            opacity={rain ? 0.75 : 0.95}
+          />
+        ))
+      )}
+    </g>
+  );
+}
+
+function Curtain({ x, flip }: { x: number; flip?: boolean }) {
+  const folds = [0, 6, 12, 18];
+  return (
+    <g transform={flip ? `translate(${x * 2 + 24} 0) scale(-1 1)` : undefined}>
+      <rect x={x} y={8} width={24} height={78} fill="#e66d65" />
+      {folds.map((f) => (
+        <React.Fragment key={f}>
+          <rect x={x + f + 1} y={8} width={2} height={78} fill="#f2958c" />
+          <rect x={x + f + 4} y={8} width={2} height={78} fill="#c9534c" />
+        </React.Fragment>
+      ))}
+      <rect x={x + 22} y={8} width={2} height={78} fill="#b04a43" />
+      {/* Tie-back */}
+      <rect x={x} y={58} width={24} height={3} fill="#f4c542" />
+      <rect x={x} y={61} width={24} height={1} fill="#b88f1c" />
+      <rect x={x} y={84} width={24} height={2} fill="#b04a43" />
+    </g>
+  );
+}
+
+export function WindowScene({ weather }: { weather: WeatherType }) {
+  const pal = SCENE_PALETTE[weather];
+  const night = weather === "Meteor";
+  const snowy = weather === "Snow";
+
+  return (
+    <svg
+      viewBox="0 0 200 100"
+      shapeRendering="crispEdges"
+      className="block h-auto w-full select-none"
+      role="img"
+      aria-label={`Window view: ${weather}`}
+    >
+      <defs>
+        <clipPath id="grove-window-glass">
+          <rect x={GLASS.x} y={GLASS.y} width={GLASS.w} height={GLASS.h} />
+        </clipPath>
+      </defs>
+
+      {/* Striped wallpaper */}
+      <rect width="200" height="100" fill="#f6e6c4" />
+      {STRIPES.map((x) => (
+        <rect key={x} x={x} y={0} width={3} height={100} fill="#efdab0" />
+      ))}
+      <rect x="0" y="95" width="200" height="1" fill="#c48a5c" />
+      <rect x="0" y="96" width="200" height="4" fill="#9b6744" />
+
+      {/* Window frame */}
+      <rect x="40" y="9" width="120" height="72" fill="#9b6744" />
+      <rect x="40" y="9" width="120" height="2" fill="#c48a5c" />
+      <rect x="44" y="13" width="112" height="64" fill="#6b4429" />
+
+      {/* View through the glass */}
+      <g clipPath="url(#grove-window-glass)">
+        <rect x={GLASS.x} y={14} width={GLASS.w} height={12} fill={pal.sky[0]} />
+        <rect x={GLASS.x} y={26} width={GLASS.w} height={12} fill={pal.sky[1]} />
+        <rect x={GLASS.x} y={38} width={GLASS.w} height={38} fill={pal.sky[2]} />
+
+        {night &&
+          STARS.map(([sx, sy], i) => (
+            <rect
+              key={i}
+              x={sx}
+              y={sy}
+              width={1}
+              height={1}
+              fill="#fff6d0"
+              className={i % 4 === 0 ? "animate-pulse" : undefined}
+            />
+          ))}
+        {night && (
+          <>
+            {/* Meteor streak */}
+            <rect x="66" y="20" width="3" height="1" fill="#fff6d0" />
+            <rect x="69" y="21" width="3" height="1" fill="#f4c542" />
+            <rect x="72" y="22" width="3" height="1" fill="#f39a38" opacity="0.8" />
+            <rect x="75" y="23" width="2" height="1" fill="#f39a38" opacity="0.5" />
+            <rect x="118" y="34" width="2" height="1" fill="#fff6d0" />
+            <rect x="120" y="35" width="2" height="1" fill="#f4c542" opacity="0.7" />
+            {/* Moon */}
+            <rect x="134" y="18" width="8" height="8" fill="#fff3c4" />
+            <rect x="138" y="18" width="4" height="4" fill={pal.sky[0]} />
+          </>
+        )}
+
+        {weather === "Clear" && (
+          <>
+            <rect x="124" y="16" width="16" height="16" fill="#fff3b0" opacity="0.55" />
+            <rect x="127" y="19" width="10" height="10" fill="#f4c542" />
+            <rect x="129" y="21" width="6" height="6" fill="#fbe08a" />
+            <rect x="52" y="22" width="18" height="4" fill="#ffffff" />
+            <rect x="56" y="19" width="10" height="3" fill="#ffffff" />
+            <rect x="50" y="25" width="24" height="3" fill="#ffffff" />
+            <rect x="50" y="27" width="24" height="1" fill="#dcebf3" />
+            <rect x="96" y="31" width="12" height="3" fill="#ffffff" opacity="0.9" />
+            <rect x="99" y="29" width="6" height="2" fill="#ffffff" opacity="0.9" />
+          </>
+        )}
+
+        {weather === "SolarFlare" && (
+          <>
+            <rect x="114" y="14" width="26" height="26" fill="#fff1b8" opacity="0.45" />
+            <rect x="119" y="19" width="16" height="16" fill="#fde68a" />
+            <rect x="122" y="22" width="10" height="10" fill="#fffbe6" />
+            <rect x="126" y="15" width="2" height="3" fill="#fffbe6" />
+            <rect x="126" y="36" width="2" height="3" fill="#fffbe6" />
+            <rect x="115" y="26" width="3" height="2" fill="#fffbe6" />
+            <rect x="136" y="26" width="3" height="2" fill="#fffbe6" />
+            {[[58, 24], [74, 18], [90, 30], [148, 22]].map(([sx, sy]) => (
+              <rect key={`${sx}`} x={sx} y={sy} width={2} height={2} fill="#c084fc" className="animate-pulse" />
+            ))}
+          </>
+        )}
+
+        {(weather === "Rain" || snowy) && (
+          <>
+            <rect x="48" y="16" width="30" height="5" fill={snowy ? "#eef3f6" : "#7d8d99"} />
+            <rect x="54" y="13" width="18" height="4" fill={snowy ? "#eef3f6" : "#7d8d99"} />
+            <rect x="104" y="18" width="40" height="5" fill={snowy ? "#e7eef2" : "#6f7f8b"} />
+            <rect x="112" y="15" width="22" height="4" fill={snowy ? "#e7eef2" : "#6f7f8b"} />
+          </>
+        )}
+
+        {/* Rolling hills */}
+        <rect x={GLASS.x} y="56" width={GLASS.w} height="20" fill={pal.hills[0]} />
+        <rect x="52" y="53" width="22" height="3" fill={pal.hills[0]} />
+        <rect x="58" y="51" width="10" height="2" fill={pal.hills[0]} />
+        <rect x="108" y="52" width="28" height="4" fill={pal.hills[0]} />
+        <rect x="116" y="50" width="12" height="2" fill={pal.hills[0]} />
+        <rect x={GLASS.x} y="62" width={GLASS.w} height="14" fill={pal.hills[1]} />
+        <rect x="78" y="60" width="32" height="2" fill={pal.hills[1]} />
+        <rect x="86" y="58" width="16" height="2" fill={pal.hills[1]} />
+        <rect x="128" y="60" width="27" height="2" fill={pal.hills[1]} />
+        <rect x={GLASS.x} y="68" width={GLASS.w} height="8" fill={pal.hills[2]} />
+        <rect x={GLASS.x} y="66" width="26" height="2" fill={pal.hills[2]} />
+        <rect x="118" y="67" width="37" height="1" fill={pal.hills[2]} />
+
+        {SCENE_TREES.map(([tx, ty]) => (
+          <g key={`${tx}-${ty}`}>
+            <rect x={tx} y={ty} width={3} height={3} fill={pal.tree} />
+            {snowy && <rect x={tx} y={ty} width={3} height={1} fill="#ffffff" />}
+            <rect x={tx + 1} y={ty + 3} width={1} height={2} fill="#6b4429" />
+          </g>
+        ))}
+
+        {/* Farmhouse */}
+        <rect x="117" y="58" width="9" height="2" fill={snowy ? "#ffffff" : "#e66d65"} />
+        <rect x="118" y="60" width="7" height="4" fill="#fff8e9" />
+        <rect x="121" y="62" width="1" height="2" fill="#9b6744" />
+        {night && <rect x="119" y="61" width="1" height="1" fill="#f4c542" />}
+
+        {weather === "Rain" && <FallingLayer kind="rain" />}
+        {snowy && <FallingLayer kind="snow" />}
+
+        {/* Glass reflections */}
+        <polygon points="64,14 74,14 45,50 45,38" fill="#ffffff" opacity="0.22" />
+        <polygon points="78,14 82,14 45,58 45,54" fill="#ffffff" opacity="0.16" />
+        <polygon points="142,47 150,47 132,76 124,76" fill="#ffffff" opacity="0.14" />
+      </g>
+
+      {/* Mullions */}
+      <rect x="98" y="13" width="4" height="64" fill="#9b6744" />
+      <rect x="98" y="13" width="1" height="64" fill="#c48a5c" />
+      <rect x="44" y="43" width="112" height="4" fill="#9b6744" />
+      <rect x="44" y="43" width="112" height="1" fill="#c48a5c" />
+
+      {/* Curtain rod + curtains */}
+      <rect x="14" y="5" width="172" height="3" fill="#6b4429" />
+      <rect x="11" y="4" width="4" height="5" fill="#f4c542" />
+      <rect x="185" y="4" width="4" height="5" fill="#f4c542" />
+      <Curtain x={24} />
+      <Curtain x={152} flip />
+
+      {/* Windowsill */}
+      <rect x="34" y="80" width="132" height="4" fill="#e2ad74" />
+      <rect x="34" y="80" width="132" height="1" fill="#f3c995" />
+      <rect x="36" y="84" width="128" height="3" fill="#9b6744" />
+      <rect x="36" y="87" width="128" height="1" fill="#6b4429" opacity="0.4" />
+
+      {/* Sill pot with sprout */}
+      <rect x="57" y="75" width="8" height="1" fill="#e07a4f" />
+      <rect x="58" y="76" width="6" height="4" fill="#c2653c" />
+      <rect x="60" y="71" width="2" height="4" fill="#4f9a52" />
+      <rect x="57" y="71" width="3" height="2" fill="#79bd69" />
+      <rect x="62" y="70" width="3" height="2" fill="#79bd69" />
+
+      {/* Watering can */}
+      <rect x="139" y="74" width="9" height="6" fill="#8ccbe8" />
+      <rect x="139" y="78" width="9" height="2" fill="#5c9fc0" />
+      <rect x="140" y="71" width="7" height="1" fill="#5c9fc0" />
+      <rect x="140" y="72" width="1" height="2" fill="#5c9fc0" />
+      <rect x="146" y="72" width="1" height="2" fill="#5c9fc0" />
+      <rect x="148" y="75" width="2" height="1" fill="#5c9fc0" />
+      <rect x="150" y="74" width="2" height="1" fill="#5c9fc0" />
+      <rect x="152" y="73" width="2" height="2" fill="#8ccbe8" />
+      <rect x="142" y="76" width="3" height="1" fill="#e66d65" />
+      <rect x="143" y="75" width="1" height="3" fill="#e66d65" />
+    </svg>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Shelves of pots                                                     */
+/* ------------------------------------------------------------------ */
+
+export const POTS_PER_SHELF = 4;
+
+interface PotShelvesProps {
+  pots: PotState[];
+  now: number;
+  coins: number;
+  selectedPotId: number;
+  onPlant: (potId: number) => void;
+  onHarvest: (potId: number) => void;
+  onUnlock: (potId: number) => void;
+  onFastGrow: (potId: number) => void;
+}
+
+function potProgress(pot: PotState, now: number): number {
+  if (pot.mode === "ready") return 1;
+  if (pot.mode !== "growing" || pot.durationMs <= 0) return 0;
+  return Math.min(1, Math.max(0, now - pot.plantedAt) / pot.durationMs);
+}
+
+function PotArt({ pot, now, selected, onClick }: { pot: PotState; now: number; selected: boolean; onClick: () => void }) {
+  const sp = pot.genome ? SPECIES_MAP[pot.genome.speciesId] : undefined;
+  const hiddenHybrid = pot.mode === "growing" && pot.isHybrid;
+  const label = !pot.unlocked
+    ? `Pot ${pot.id + 1}, locked`
+    : pot.mode === "empty"
+    ? `Pot ${pot.id + 1}, empty — plant a seed`
+    : pot.mode === "ready"
+    ? `Pot ${pot.id + 1}, ${sp?.name ?? "tree"} ready to harvest`
+    : pot.mode === "withered"
+    ? `Pot ${pot.id + 1}, withered — salvage seed`
+    : `Pot ${pot.id + 1}, ${hiddenHybrid ? "mystery hybrid" : sp?.name ?? "plant"} growing`;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      className={`group relative flex w-full flex-col items-center justify-end rounded-md pt-4 transition focus-visible:outline-3 focus-visible:outline-sky ${
+        selected ? "bg-leaf/20 outline-2 outline-dashed outline-leaf" : "hover:bg-white/10"
+      }`}
+    >
+      {/* Status badge */}
+      <div className="absolute left-1/2 top-0 z-10 -translate-x-1/2">
+        {hiddenHybrid ? (
+          <span className="rounded-[3px] border border-violet-400 bg-violet-50 px-1 font-pixel text-[9px] leading-[13px] text-violet-800">
+            Hybrid ?
+          </span>
+        ) : pot.mode === "ready" && sp ? (
+          <TierBadge tier={sp.tier} />
+        ) : pot.mode === "withered" ? (
+          <span className="rounded-[3px] border border-coral bg-red-50 px-1 font-pixel text-[9px] leading-[13px] text-[#a43c35]">
+            Withered
+          </span>
+        ) : null}
+      </div>
+      <div
+        className={`aspect-square w-full max-w-[128px] ${
+          pot.mode === "ready" ? "animate-float-slow" : ""
+        }`}
+      >
+        <PixelTree
+          genome={hiddenHybrid ? undefined : pot.genome}
+          progress={potProgress(pot, now)}
+          mode={pot.mode}
+          isHybrid={pot.isHybrid}
+          mutation={pot.mutation}
+          locked={!pot.unlocked}
+          size="100%"
+        />
+      </div>
+    </button>
+  );
+}
+
+function PotLabel({
+  pot,
+  now,
+  coins,
+  onPlant,
+  onHarvest,
+  onUnlock,
+  onFastGrow,
+}: Omit<PotShelvesProps, "pots" | "selectedPotId"> & { pot: PotState }) {
+  if (!pot.unlocked) {
+    const cost = POT_UNLOCK_COSTS[pot.id];
+    return (
+      <button
+        type="button"
+        onClick={() => onUnlock(pot.id)}
+        className={`btn btn-sm btn-soft w-full max-w-[104px] whitespace-nowrap !px-1.5 tabular-nums ${coins < cost ? "opacity-70" : ""}`}
+        title={coins < cost ? `Need ${cost} coins` : `Unlock this pot for ${cost} coins`}
+      >
+        <Coins className="hidden h-3 w-3 shrink-0 text-harvest-dark sm:block" aria-hidden />
+        Buy {cost.toLocaleString()}
+      </button>
+    );
+  }
+
+  if (pot.mode === "empty") {
+    return (
+      <button type="button" onClick={() => onPlant(pot.id)} className="btn btn-sm btn-forest w-full max-w-[104px]">
+        + Plant
+      </button>
+    );
+  }
+
+  if (pot.mode === "ready") {
+    const sp = pot.genome ? SPECIES_MAP[pot.genome.speciesId] : undefined;
+    const mut = pot.mutation !== "None" ? MUTATION_CONFIG[pot.mutation] : null;
+    return (
+      <div className="flex w-full max-w-[112px] flex-col items-center gap-1">
+        <button type="button" onClick={() => onHarvest(pot.id)} className="btn btn-sm w-full">
+          Harvest
+        </button>
+        <span className="w-full truncate text-center text-[10px] font-semibold text-cream">
+          {mut ? `${mut.emoji} ${mut.label} ×${mut.mult}` : pot.genome?.cultivarName ?? sp?.name}
+          {pot.maxHarvests > 1 && ` · ${pot.harvestsDone + 1}/${pot.maxHarvests}`}
+        </span>
+      </div>
+    );
+  }
+
+  if (pot.mode === "withered") {
+    return (
+      <button type="button" onClick={() => onHarvest(pot.id)} className="btn btn-sm btn-coral w-full max-w-[104px]">
+        Salvage
+      </button>
+    );
+  }
+
+  const progress = potProgress(pot, now);
+  const remaining = Math.max(0, pot.durationMs - (now - pot.plantedAt));
+  return (
+    <div className="flex w-full max-w-[112px] items-center gap-1">
+      <div className="min-w-0 flex-1">
+        <div className="progress-track">
+          <div className="h-full bg-leaf transition-[width] duration-200" style={{ width: `${Math.round(progress * 100)}%` }} />
+        </div>
+        <div className="mt-0.5 text-center text-[11px] font-bold tabular-nums text-cream">
+          {formatRemaining(remaining)}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => onFastGrow(pot.id)}
+        className="btn btn-sm btn-sky !min-h-6 !px-1"
+        title="Instant bloom (demo)"
+        aria-label="Instant bloom (demo)"
+      >
+        <Zap className="h-3 w-3" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+export function PotShelves(props: PotShelvesProps) {
+  const { pots, now, selectedPotId, onPlant, onHarvest } = props;
+  const shelves: PotState[][] = [];
+  for (let i = 0; i < pots.length; i += POTS_PER_SHELF) {
+    shelves.push(pots.slice(i, i + POTS_PER_SHELF));
+  }
+
+  const onPotClick = (pot: PotState) => {
+    if (!pot.unlocked) props.onUnlock(pot.id);
+    else if (pot.mode === "empty") onPlant(pot.id);
+    else if (pot.mode === "ready" || pot.mode === "withered") onHarvest(pot.id);
+  };
+
+  return (
+    <div className="wood-wall flex flex-1 flex-col justify-around gap-5 px-2 pb-5 pt-4 sm:gap-6 sm:px-4">
+      {shelves.map((row, r) => (
+        <div key={r}>
+          <div className="grid grid-cols-4 items-end gap-1.5 px-1 sm:gap-3">
+            {row.map((pot) => (
+              <PotArt
+                key={pot.id}
+                pot={pot}
+                now={now}
+                selected={pot.id === selectedPotId && pot.unlocked && pot.mode === "empty"}
+                onClick={() => onPotClick(pot)}
+              />
+            ))}
+          </div>
+          <div className="shelf-plank -mt-1" />
+          <div className="mt-2 grid grid-cols-4 gap-1.5 px-1 sm:gap-3">
+            {row.map((pot) => (
+              <div key={pot.id} className="flex justify-center">
+                <PotLabel pot={pot} {...props} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
