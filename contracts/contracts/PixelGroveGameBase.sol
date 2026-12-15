@@ -12,7 +12,8 @@ import {MAX_CYCLES, PixelGroveNFT} from "./PixelGroveNFT.sol";
 ///         emits it. A breed roll settles on chain: the child's line, the line registry (a new line's locked
 ///         looks, centre genes, signature traits), and the child's numeric genes and traits. A harvest roll is
 ///         stored and emitted; fruit, weight and mutations are computed off chain from that rng with
-///         web/src/game/spec, which uses the same draw salts, so anyone can verify.
+///         web/src/game/spec, which uses the same draw salts, so anyone can verify. The chain itself recomputes
+///         only the fruit weight, for world records, with the same maths.
 ///         Shared by the Testnet stand-in and the Mainnet (Durian) deployments.
 abstract contract PixelGroveGameBase {
     using SafeERC20 for IERC20;
@@ -202,6 +203,13 @@ abstract contract PixelGroveGameBase {
         return lines.length;
     }
 
+    /// @dev A starting seed (minted, pod, Solana) has no parents and is never used up. Every seed from a breed
+    ///      burns when bred and has its trait's harvest cycles, also a child that fell back to a base line and
+    ///      a copy of such a seed. Same rule as the browser (isSeedConsumed: parentA == 0 && parentB == 0).
+    function _isStarter(PixelGroveNFT.SeedData memory s) private pure returns (bool) {
+        return s.parentA == 0 && s.parentB == 0;
+    }
+
     /// @notice Sorted recipe key of a line pair: min << 16 | max.
     function pairKey(uint16 a, uint16 b) public pure returns (uint32) {
         return a < b ? (uint32(a) << 16) | b : (uint32(b) << 16) | a;
@@ -265,12 +273,15 @@ abstract contract PixelGroveGameBase {
     // -------------------------------------------------------------------------
     // 3. Breed: one roll settles the child's line, numeric genes and traits
     // -------------------------------------------------------------------------
-    /// @notice Starting seeds are never used up. A bred seed is used up by breeding here, or by planting it first.
+    /// @notice Only seeds that did not come from a breed are never used up (minted, pod, Solana). Every seed from a
+    ///         breed is used up here, also a child that fell back to a base line. A planted seed cannot be bred.
     function breed(uint256 seedA, uint256 seedB) external payable returns (uint256 rollId) {
         require(seedA != seedB, "same seed");
         require(groveNft.ownerOf(seedA) == msg.sender, "not owner A");
         require(groveNft.ownerOf(seedB) == msg.sender, "not owner B");
         require(seedA <= type(uint32).max && seedB <= type(uint32).max, "seed id too large");
+        // A pending harvest would still pay out, and its returned seed would copy a plant that is burned here
+        require(!harvestPending[seedA] && !harvestPending[seedB], "harvest pending");
 
         uint256 rFee = randomnessFee();
         require(msg.value >= rFee, "entropy fee");
@@ -280,8 +291,8 @@ abstract contract PixelGroveGameBase {
         require(a.harvestsUsed == 0 && b.harvestsUsed == 0, "already planted");
 
         // Burned upfront, before the entropy request, so the same bred seed cannot back two pending breeds
-        if (lines[a.line].depth != 0) groveNft.burnSeed(seedA);
-        if (lines[b.line].depth != 0) groveNft.burnSeed(seedB);
+        if (!_isStarter(a)) groveNft.burnSeed(seedA);
+        if (!_isStarter(b)) groveNft.burnSeed(seedB);
 
         rollId = _requestRandom(keccak256(abi.encodePacked(msg.sender, seedA, seedB, block.number)));
         pendingRolls[rollId] = PendingRoll({
@@ -316,14 +327,14 @@ abstract contract PixelGroveGameBase {
     // -------------------------------------------------------------------------
     // 4. Harvest: one roll per cycle. Fruit, weight and mutations are computed off chain from the rng.
     // -------------------------------------------------------------------------
-    /// @notice A starting seed can be harvested any number of times. A bred plant gives 1-3 cycles by its traits
-    ///         (Perennial 2, Evergreen 3) and has 10% per cycle to return a copy of itself as a fresh seed.
-    ///         Grow time is not gated on chain.
+    /// @notice A seed that did not come from a breed can be harvested any number of times. A plant from a breed
+    ///         gives 1-3 cycles by its traits (Perennial 2, Evergreen 3) and has 10% per cycle to return a copy
+    ///         of itself as a fresh seed. Grow time is not gated on chain.
     function harvest(uint256 seedId) external payable returns (uint256 rollId) {
         require(groveNft.ownerOf(seedId) == msg.sender, "not owner");
         require(!harvestPending[seedId], "harvest pending");
         PixelGroveNFT.SeedData memory plant = groveNft.getSeed(seedId);
-        require(lines[plant.line].depth == 0 || plant.harvestsUsed < _cycles(plant.trait1, plant.trait2), "plant exhausted");
+        require(_isStarter(plant) || plant.harvestsUsed < _cycles(plant.trait1, plant.trait2), "plant exhausted");
 
         uint256 rFee = randomnessFee();
         require(msg.value >= rFee, "entropy fee");
@@ -361,10 +372,8 @@ abstract contract PixelGroveGameBase {
 
     // -------------------------------------------------------------------------
     // 4b. World records: heaviest fruit per line.
-    //     Weight is computed in the browser from the stored rng, so the chain cannot recompute it cheaply.
-    //     The chain checks what it can: the harvest roll is settled, was requested by the caller, belongs to
-    //     a plant of this line, the fruit index exists (1 + B/5 fruits), and the weight is under a hard ceiling
-    //     (line W0 x 1.3 x 5). The exact weight is trusted but public: anyone recomputes it from rngOf(rollId).
+    //     The chain recomputes the weight from the stored rng, bit-exact with web/src/game/spec (rng.ts
+    //     normalFp and expFp, harvest.ts weightG), so only the real fruit weight can become a record.
     // -------------------------------------------------------------------------
     struct WorldRecord {
         uint32 weightG;
@@ -374,27 +383,40 @@ abstract contract PixelGroveGameBase {
         address owner;
     }
     mapping(uint16 => WorldRecord) public records; // line id => heaviest fruit claimed so far
-    uint256 public constant RECORD_MAX_MULT_PERMILLE = 6_500; // 1.3 (B = 10) x 5 (log-normal tail), of W0
+
+    // Weight, shared with web/src/game/spec (config.ts weightSigmaPpm and weightPctPerB, rng.ts FRUIT_WEIGHT)
+    uint256 public constant WEIGHT_SIGMA_PPM = 250_000; // LogNormal(0, 0.25)
+    uint256 public constant WEIGHT_PCT_PER_B = 3;       // +3% weight per B point
+    uint256 private constant S_FRUIT_WEIGHT = 13 << 24; // | fruit << 16
+    int256 private constant FP = 1_000_000;             // 1e6 fixed point of expFp
+    int256 private constant Z_SCALE = 131_072;          // normalFp: 1 sigma
 
     event RecordBroken(
         uint16 indexed lineId, address indexed owner, uint32 weightG, uint64 rollId, uint8 fruit, uint32 previousWeightG
     );
 
-    function claimRecord(uint256 rollId, uint8 fruit, uint32 weightG) external {
+    /// @notice Weight in grams of fruit `fruit` (from 0) of a plant with B = `b` on a line with base weight `w0g`,
+    ///         harvested with the reveal `rng`. Same maths as harvest.ts:
+    ///         floor(w0g * (100 + 3 B) * LogNormal(0, 0.25) / 1e8).
+    function fruitWeightG(uint256 rng, uint16 w0g, uint8 b, uint8 fruit) public pure returns (uint32) {
+        int256 x = _floorDiv(
+            _normalFp(rng, S_FRUIT_WEIGHT | (uint256(fruit) << 16)) * int256(WEIGHT_SIGMA_PPM), Z_SCALE
+        );
+        return uint32(uint256(_floorDiv(int256(uint256(w0g) * (100 + WEIGHT_PCT_PER_B * b)) * _expFp(x), 100 * FP)));
+    }
+
+    /// @notice Claims a world record with the real weight of one fruit of a harvest the caller requested.
+    function claimRecord(uint256 rollId, uint8 fruit) external {
         PendingRoll storage r = pendingRolls[rollId];
         require(r.rollKind == 2 && r.settled, "not a settled harvest");
         require(r.player == msg.sender, "not your harvest");
         require(fruit < 1 + r.bA / 5, "no such fruit");
-        uint16 lineId = r.lineA;
-        require(
-            weightG > 0 && uint256(weightG) * 1000 <= uint256(lines[lineId].w0g) * RECORD_MAX_MULT_PERMILLE,
-            "weight out of range"
-        );
-        WorldRecord storage rec = records[lineId];
+        uint32 weightG = fruitWeightG(rngOf[rollId], lines[r.lineA].w0g, r.bA, fruit);
+        WorldRecord storage rec = records[r.lineA];
         require(weightG > rec.weightG, "not heavier");
         uint32 previous = rec.weightG;
-        records[lineId] = WorldRecord({weightG: weightG, fruit: fruit, rollId: uint64(rollId), at: uint64(block.timestamp), owner: msg.sender});
-        emit RecordBroken(lineId, msg.sender, weightG, uint64(rollId), fruit, previous);
+        records[r.lineA] = WorldRecord({weightG: weightG, fruit: fruit, rollId: uint64(rollId), at: uint64(block.timestamp), owner: msg.sender});
+        emit RecordBroken(r.lineA, msg.sender, weightG, uint64(rollId), fruit, previous);
     }
 
     /// @notice Records of lines 1..lineCount-1 in line order (weightG 0 = no record yet).
@@ -530,6 +552,24 @@ abstract contract PixelGroveGameBase {
         return a % b < 0 ? q - 1 : q;
     }
 
+    /// @dev a/b to the nearest integer, halves up, like rng.ts roundDiv: floor((2a + b) / 2b).
+    function _roundDiv(int256 a, int256 b) private pure returns (int256) {
+        return _floorDiv(2 * a + b, 2 * b);
+    }
+
+    /// @dev rng.ts expFp: exp(x / 1e6) * 1e6. Halve x by 16, a Taylor series to the 6th power, then 4 squarings,
+    ///      each step rounded to the nearest like the browser, so both give the same integer.
+    function _expFp(int256 x) private pure returns (int256 sum) {
+        int256 y = _roundDiv(x, 16);
+        int256 term = FP;
+        sum = FP;
+        for (int256 k = 1; k <= 6; k++) {
+            term = _roundDiv(term * y, FP * k);
+            sum += term;
+        }
+        for (uint256 n; n < 4; n++) sum = _roundDiv(sum * sum, FP);
+    }
+
     function _onRandomnessResolved(uint256 id, uint256 rng) internal {
         PendingRoll storage r = pendingRolls[id];
         if (r.player == address(0) || r.settled) return;
@@ -563,9 +603,7 @@ abstract contract PixelGroveGameBase {
         child.parentB = r.parentB;
         child.rollId = uint64(id);
         child.breeder = r.player;
-        uint8[3] memory gA = [r.vA, r.bA, r.lA];
-        uint8[3] memory gB = [r.vB, r.bB, r.lB];
-        (child.v, child.b, child.l) = _rollGenes(lineId, gA, gB, rng);
+        _rollGenes(r, child, rng);
         (child.trait1, child.trait2) = _rollTraits(r, lineId, rng);
 
         uint256 tokenId = groveNft.mintSeed(r.player, child);
@@ -574,32 +612,32 @@ abstract contract PixelGroveGameBase {
     }
 
     function _createLine(PendingRoll storage r, uint256 id, uint256 rng) private returns (uint16 lineId) {
-        Line memory la = lines[r.lineA];
-        Line memory lb = lines[r.lineB];
-        uint8 sigA = _sigTrait(la, _pick(rng, S_LINE_SIG_A, la.sig2 == 0 ? 1 : 2));
-        uint8 sigB = _sigTrait(lb, _pick(rng, S_LINE_SIG_B, lb.sig2 == 0 ? 1 : 2));
+        Line storage la = lines[r.lineA];
+        Line storage lb = lines[r.lineB];
+        uint8 sigA = _sigTrait(la.sig1, la.sig2, _pick(rng, S_LINE_SIG_A, la.sig2 == 0 ? 1 : 2));
+        uint8 sigB = _sigTrait(lb.sig1, lb.sig2, _pick(rng, S_LINE_SIG_B, lb.sig2 == 0 ? 1 : 2));
         uint16 w0g = uint16(((uint256(la.w0g) + lb.w0g) / 2 * (900 + _pick(rng, S_LINE_W0, 201))) / 1000);
         (uint16 lo, uint16 hi) = r.lineA < r.lineB ? (r.lineA, r.lineB) : (r.lineB, r.lineA);
 
         lineId = uint16(lines.length);
         require(lineId != 0, "too many lines");
-        lines.push(Line({
-            parentA: lo,
-            parentB: hi,
-            depth: (la.depth > lb.depth ? la.depth : lb.depth) + 1,
-            genotype: _drawGenotype(la.genotype, lb.genotype, rng),
-            muV: (r.vA + r.vB + 1) / 2, // rounded mean of the real parent genes: the players' selection is locked in
-            muB: (r.bA + r.bB + 1) / 2,
-            muL: (r.lA + r.lB + 1) / 2,
-            h2: (la.h2 + lb.h2) / 2,
-            sig1: sigA,
-            sig2: sigA == sigB ? 0 : sigB,
-            w0g: w0g,
-            part: uint8(_pick(rng, S_LINE_PART, 16)),
-            discoverer: r.player,
-            discoveredAt: uint64(block.timestamp),
-            name: ""
-        }));
+        // Built in storage one field at a time: a 14-field memory literal puts too many values on the EVM stack.
+        lines.push();
+        Line storage nl = lines[lineId];
+        nl.parentA = lo;
+        nl.parentB = hi;
+        nl.depth = (la.depth > lb.depth ? la.depth : lb.depth) + 1;
+        nl.genotype = _drawGenotype(la.genotype, lb.genotype, rng);
+        nl.muV = (r.vA + r.vB + 1) / 2; // rounded mean of the real parent genes: the players' selection is locked in
+        nl.muB = (r.bA + r.bB + 1) / 2;
+        nl.muL = (r.lA + r.lB + 1) / 2;
+        nl.h2 = (la.h2 + lb.h2) / 2;
+        nl.sig1 = sigA;
+        nl.sig2 = sigA == sigB ? 0 : sigB;
+        nl.w0g = w0g;
+        nl.part = uint8(_pick(rng, S_LINE_PART, 16));
+        nl.discoverer = r.player;
+        nl.discoveredAt = uint64(block.timestamp);
         recipe[pairKey(lo, hi)] = lineId;
         emit LineDiscovered(lineId, lo, hi, r.player, id);
     }
@@ -622,29 +660,26 @@ abstract contract PixelGroveGameBase {
         return locus == 1 || locus == 3 ? 12 : locus == 2 ? 6 : 8; // tree 8, leaf 12, fruit shape 6, fruit colour 12, pattern 8
     }
 
-    function _sigTrait(Line memory line, uint256 index) private pure returns (uint8) {
-        return index == 0 ? line.sig1 : line.sig2;
+    function _sigTrait(uint8 sig1, uint8 sig2, uint256 index) private pure returns (uint8) {
+        return index == 0 ? sig1 : sig2;
     }
 
     /// @dev g = round(mu + h2 * (parentMean - mu) + eps), eps ~ N(0, 0.8), clamped to 0..10. Integer maths in 1/1000.
-    function _rollGenes(
-        uint16 lineId,
-        uint8[3] memory gA,
-        uint8[3] memory gB,
-        uint256 rng
-    ) private view returns (uint8, uint8, uint8) {
-        Line memory line = lines[lineId];
-        uint8[3] memory mu = [line.muV, line.muB, line.muL];
-        uint8[3] memory out;
-        for (uint256 i; i < 3; i++) {
-            int256 m = int256(uint256(mu[i])) * 1000;
-            int256 parentMean = int256(uint256(gA[i]) + uint256(gB[i])) * 500;
-            int256 eps = _floorDiv(_normalFp(rng, S_GENE | (i << 16)) * 800, 131_072);
-            int256 v = m + _floorDiv(int256(uint256(line.h2)) * (parentMean - m), 1000) + eps;
-            int256 g = _floorDiv(v + 500, 1000);
-            out[i] = uint8(uint256(g < 0 ? int256(0) : g > 10 ? int256(10) : g));
-        }
-        return (out[0], out[1], out[2]);
+    ///      One small helper per gene: three inlined arrays here overflowed the EVM stack (viaIR).
+    function _rollGenes(PendingRoll storage r, PixelGroveNFT.SeedData memory child, uint256 rng) private view {
+        Line storage line = lines[child.line];
+        child.v = _gene(line.muV, line.h2, r.vA, r.vB, rng, 0);
+        child.b = _gene(line.muB, line.h2, r.bA, r.bB, rng, 1);
+        child.l = _gene(line.muL, line.h2, r.lA, r.lB, rng, 2);
+    }
+
+    function _gene(uint8 mu, uint16 h2, uint8 gA, uint8 gB, uint256 rng, uint256 i) private pure returns (uint8) {
+        int256 eps = _floorDiv(_normalFp(rng, S_GENE | (i << 16)) * 800, 131_072);
+        int256 m = int256(uint256(mu)) * 1000;
+        int256 parentMean = int256(uint256(gA) + uint256(gB)) * 500;
+        int256 v = m + _floorDiv(int256(uint256(h2)) * (parentMean - m), 1000) + eps;
+        int256 g = _floorDiv(v + 500, 1000);
+        return uint8(uint256(g < 0 ? int256(0) : g > 10 ? int256(10) : g));
     }
 
     /// @dev Each parent trait passes on with 50%, a 3% new trait (rarity 60/30/9/1, the line's signature traits x3),
@@ -715,8 +750,8 @@ abstract contract PixelGroveGameBase {
         harvestPending[r.seedId] = false;
         PixelGroveNFT.SeedData memory plant = groveNft.getSeed(r.seedId);
         uint32 seedReturned;
-        if (lines[plant.line].depth != 0) {
-            // Bred plant: 10% per cycle to return a fresh seed with the same genes and traits.
+        if (!_isStarter(plant)) {
+            // Plant from a breed: 10% per cycle to return a fresh seed with the same genes and traits.
             if (_pick(rng, S_SEED_RETURN, 100) < BRED_SEED_RETURN_PCT) {
                 plant.harvestsUsed = 0;
                 plant.cloneOf = r.seedId;

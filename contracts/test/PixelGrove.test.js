@@ -270,7 +270,7 @@ describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", funct
       const c = await setup();
       const cases = [[0, 0, 1], [11, 0, 2], [0, 18, 3], [11, 18, 3], [4, 11, 2]];
       for (const [t1, t2, cycles] of cases) {
-        await c.game.mintFor(c.player.address, fullSeed({ line: 9, trait1: t1, trait2: t2, breeder: c.player.address }));
+        await c.game.mintFor(c.player.address, fullSeed({ line: 9, trait1: t1, trait2: t2, parentA: 1, parentB: 2, breeder: c.player.address }));
         const id = await c.nft.nextId();
         for (let i = 0; i < cycles; i++) {
           await c.game.settleWith(await request(c, id), findReturnRng((d) => d >= 10n, BigInt(i + 1)));
@@ -288,63 +288,140 @@ describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", funct
       await c.game.settleWith(2, 1n); // settled by a stranger: still fine
       await c.game.connect(c.player).harvest(1);
     });
+
+    it("a plant with a pending harvest cannot be bred, in either parent slot, until the harvest settles", async function () {
+      const c = await setup();
+      await c.game.connect(c.player).harvest(c.bred);
+      const rollId = await c.game.lastReqId();
+      await expect(c.game.connect(c.player).breed(c.bred, 1)).to.be.revertedWith("harvest pending");
+      await expect(c.game.connect(c.player).breed(1, c.bred)).to.be.revertedWith("harvest pending");
+      expect(await c.nft.exists(c.bred)).to.equal(true);
+
+      // Settled with a seed return: the returned seed copies a plant that still exists
+      await c.game.settleWith(rollId, findReturnRng((d) => d < 10n));
+      expect(await c.nft.exists(c.bred)).to.equal(true);
+      expect(Number((await c.nft.getSeed(await c.nft.nextId())).cloneOf)).to.equal(c.bred);
+      await expect(c.game.connect(c.player).breed(c.bred, 1)).to.be.revertedWith("already planted");
+
+      await c.game.connect(c.player).harvest(1); // a starting seed is protected the same way
+      await expect(c.game.connect(c.player).breed(1, 2)).to.be.revertedWith("harvest pending");
+      await c.game.settleWith(await c.game.lastReqId(), 1n);
+      await c.game.connect(c.player).breed(1, 2); // breedable again once the harvest settled
+    });
+
+    it("a child that fell back to a base line is still a bred seed: it burns when bred, returns seeds and runs out of cycles", async function () {
+      const c = await setup();
+      const plum = await mintSeed(c.game, c.nft, c.player, 3); // 5: Apple x Plum has no recipe yet
+      const toApple = findLineRng((d, r) => MISS(d) && pick(r, SALT.LINE_FALLBACK, 2n) === 0n);
+      const fallbackChild = async () => {
+        const { child } = await breedWith(c, 1, plum, toApple);
+        const s = await c.nft.getSeed(child);
+        expect([s.line, s.parentA, s.parentB].map(Number), "bred, on the Apple line").to.deep.equal([1, 1, plum]);
+        return child;
+      };
+
+      const burned = await fallbackChild();
+      await c.game.connect(c.player).breed(burned, 1);
+      expect(await c.nft.exists(burned)).to.equal(false);
+
+      const plant = await fallbackChild();
+      const s = await c.nft.getSeed(plant);
+      const cycles = Math.max(...[s.trait1, s.trait2].map((t) => (t === 18n ? 3 : t === 11n ? 2 : 1)));
+      await c.game.settleWith(await request(c, plant), findReturnRng((d) => d < 10n)); // seed back, like any bred plant
+      expect(Number((await c.nft.getSeed(await c.nft.nextId())).cloneOf)).to.equal(plant);
+      for (let i = 1; i < cycles; i++) await c.game.settleWith(await request(c, plant), findReturnRng((d) => d >= 10n, BigInt(i)));
+      expect(Number((await c.nft.getSeed(plant)).harvestsUsed)).to.equal(cycles);
+      await expect(c.game.connect(c.player).harvest(plant)).to.be.revertedWith("plant exhausted");
+    });
+
+    it("seeds that did not come from a breed (mint, pod, Solana) are never used up", async function () {
+      const c = await deployRigged();
+      await c.usdt.connect(c.player).faucet(1_000_000);
+      await c.usdt.connect(c.player).approve(await c.game.getAddress(), 50_000);
+      await c.game.connect(c.player).buyUsdtBooster(3);
+      await c.game.settleWith(await c.game.lastReqId(), 1n); // pod
+      await c.game.connect(c.player).claimSolanaSunberry("s".repeat(40));
+      for (const id of [1, 2]) {
+        expect(Number((await c.nft.getSeed(id)).parentA)).to.equal(0);
+        for (let i = 0; i < 3; i++) await c.game.settleWith(await request(c, id), findReturnRng((d) => d >= 10n, BigInt(i)));
+        expect(Number((await c.nft.getSeed(id)).harvestsUsed)).to.equal(0);
+      }
+      expect(await c.nft.nextId()).to.equal(2n); // nothing returned, nothing burned
+    });
   });
 
   describe("world records (heaviest fruit per line)", function () {
+    // Fruit weights of given reveals, computed by the browser module (spec-vectors.test.js checks the maths itself).
+    const vectors = require("./fixtures/spec-vectors.json");
+    const appleRoll = vectors.weights.find((w) => w.w0g === 200 && w.b === 5 && w.weights[0] !== w.weights[1]); // 2 fruits
+    const plumRoll = vectors.weights.find((w) => w.w0g === 200 && w.b === 4); // 1 fruit
+
     async function setup() {
       const c = await deployRigged();
       await mintSeed(c.game, c.nft, c.player, 1); // 1 Apple, B = 5 -> 2 fruits
-      await mintSeed(c.game, c.nft, c.player, 3); // 2 Plum, B = 4 -> 1 fruit
-      await mintSeed(c.game, c.nft, c.other, 1); // 3 Apple (other)
-      const harvestRoll = async (seed, signer = c.player) => {
+      await mintSeed(c.game, c.nft, c.player, 5); // 2 Fig
+      await mintSeed(c.game, c.nft, c.player, 3); // 3 Plum, B = 4 -> 1 fruit
+      await mintSeed(c.game, c.nft, c.other, 1); // 4 Apple (other)
+      const harvestRoll = async (seed, r, signer = c.player) => {
         await c.game.connect(signer).harvest(seed);
         const id = await c.game.lastReqId();
-        await c.game.settleWith(id, 77n + id);
+        await c.game.settleWith(id, r);
         return id;
       };
       return { ...c, harvestRoll };
     }
 
-    it("first record, then a heavier one replaces it; a lighter or equal one is rejected", async function () {
+    it("stores the weight recomputed on chain: a heavier fruit replaces the record, an equal or lighter one is rejected", async function () {
       const c = await setup();
-      const r1 = await c.harvestRoll(1);
-      await expect(c.game.connect(c.player).claimRecord(r1, 0, 300))
+      const [light, heavy] = appleRoll.weights[0] < appleRoll.weights[1] ? [0, 1] : [1, 0];
+      const r1 = await c.harvestRoll(1, appleRoll.r);
+      await expect(c.game.connect(c.player).claimRecord(r1, light))
         .to.emit(c.game, "RecordBroken")
-        .withArgs(1, c.player.address, 300, r1, 0, 0);
+        .withArgs(1, c.player.address, appleRoll.weights[light], r1, light, 0);
       let rec = await c.game.records(1);
-      expect([rec.weightG, rec.fruit, rec.rollId].map(Number)).to.deep.equal([300, 0, Number(r1)]);
+      expect([rec.weightG, rec.fruit, rec.rollId].map(Number)).to.deep.equal([appleRoll.weights[light], light, Number(r1)]);
       expect(rec.owner).to.equal(c.player.address);
 
-      const r2 = await c.harvestRoll(3, c.other);
-      await expect(c.game.connect(c.other).claimRecord(r2, 1, 301))
+      const r2 = await c.harvestRoll(4, appleRoll.r, c.other);
+      await expect(c.game.connect(c.other).claimRecord(r2, heavy))
         .to.emit(c.game, "RecordBroken")
-        .withArgs(1, c.other.address, 301, r2, 1, 300);
+        .withArgs(1, c.other.address, appleRoll.weights[heavy], r2, heavy, appleRoll.weights[light]);
       expect((await c.game.records(1)).owner).to.equal(c.other.address);
-      await expect(c.game.connect(c.player).claimRecord(r1, 1, 301)).to.be.revertedWith("not heavier");
-      await expect(c.game.connect(c.player).claimRecord(r1, 0, 100)).to.be.revertedWith("not heavier");
+      await expect(c.game.connect(c.player).claimRecord(r1, heavy)).to.be.revertedWith("not heavier"); // equal
+      await expect(c.game.connect(c.player).claimRecord(r1, light)).to.be.revertedWith("not heavier");
+      await expect(c.game.connect(c.player).claimRecord(r1, heavy)).to.be.revertedWith("not heavier"); // same fruit again
     });
 
-    it("rejects a wrong owner, an unsettled or non-harvest roll, a missing fruit and an impossible weight", async function () {
+    it("rejects a wrong owner, an unsettled or non-harvest roll and a missing fruit", async function () {
       const c = await setup();
-      const r1 = await c.harvestRoll(1);
-      await expect(c.game.connect(c.other).claimRecord(r1, 0, 300)).to.be.revertedWith("not your harvest");
-      await expect(c.game.connect(c.player).claimRecord(999, 0, 300)).to.be.revertedWith("not a settled harvest");
+      const r1 = await c.harvestRoll(1, appleRoll.r);
+      await expect(c.game.connect(c.other).claimRecord(r1, 0)).to.be.revertedWith("not your harvest");
+      await expect(c.game.connect(c.player).claimRecord(999, 0)).to.be.revertedWith("not a settled harvest");
+      await c.game.connect(c.player).breed(1, 2); // a breed roll, even once settled
+      const breedRoll = await c.game.lastReqId();
+      await c.game.settleWith(breedRoll, 7n);
+      await expect(c.game.connect(c.player).claimRecord(breedRoll, 0)).to.be.revertedWith("not a settled harvest");
       await c.game.connect(c.player).harvest(1); // pending, not settled
-      await expect(c.game.connect(c.player).claimRecord(await c.game.lastReqId(), 0, 300)).to.be.revertedWith("not a settled harvest");
-      await expect(c.game.connect(c.player).claimRecord(r1, 2, 300)).to.be.revertedWith("no such fruit"); // Apple B 5 -> 2 fruits
-      await expect(c.game.connect(c.player).claimRecord(r1, 0, 0)).to.be.revertedWith("weight out of range");
-      await expect(c.game.connect(c.player).claimRecord(r1, 0, 1301)).to.be.revertedWith("weight out of range"); // 200 g x 6.5
-      await c.game.connect(c.player).claimRecord(r1, 1, 1300);
+      await expect(c.game.connect(c.player).claimRecord(await c.game.lastReqId(), 0)).to.be.revertedWith("not a settled harvest");
+      await expect(c.game.connect(c.player).claimRecord(r1, 2)).to.be.revertedWith("no such fruit"); // Apple B 5 -> 2 fruits
+      expect(Number((await c.game.records(1)).weightG)).to.equal(0);
     });
 
-    it("a record belongs to the harvested plant's line; allRecords lists every line", async function () {
+    it("a record belongs to the harvested plant's line and uses that line's W0; allRecords lists every line", async function () {
       const c = await setup();
-      await c.game.connect(c.player).claimRecord(await c.harvestRoll(2), 0, 250); // Plum
-      await c.game.connect(c.player).claimRecord(await c.harvestRoll(1), 0, 280); // Apple
+      await c.game.connect(c.player).claimRecord(await c.harvestRoll(3, plumRoll.r), 0); // Plum
+      await c.game.connect(c.player).claimRecord(await c.harvestRoll(1, appleRoll.r), 0); // Apple
+      const { child } = await breedWith(c, 1, 2, findLineRng(DISCOVER)); // line 9 has its own W0
+      const plant = await c.nft.getSeed(child);
+      const r = await c.harvestRoll(child, 77n);
+      await c.game.connect(c.player).claimRecord(r, 0);
+      const w0g = (await c.game.lines(9)).w0g;
+      expect(Number((await c.game.records(9)).weightG)).to.equal(Number(await c.game.fruitWeightG.staticCall(77n, w0g, plant.b, 0)));
+
       const all = await c.game.allRecords();
-      expect(all.length).to.equal(8);
-      expect(all.map((x) => Number(x.weightG))).to.deep.equal([280, 0, 250, 0, 0, 0, 0, 0]);
-      await expect(c.game.connect(c.player).claimRecord(1, 1, 100)).to.be.revertedWith("no such fruit"); // roll 1 = Plum, 1 fruit
+      expect(all.length).to.equal(9);
+      expect(all.slice(0, 8).map((x) => Number(x.weightG))).to.deep.equal([appleRoll.weights[0], 0, plumRoll.weights[0], 0, 0, 0, 0, 0]);
+      await expect(c.game.connect(c.player).claimRecord(1, 1)).to.be.revertedWith("no such fruit"); // roll 1 = Plum, 1 fruit
     });
   });
 });

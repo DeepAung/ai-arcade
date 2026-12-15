@@ -123,12 +123,11 @@ describe("Mainnet game + Durian Entropy V2.1 (local)", function () {
       await c.game.connect(c.player).breed(c.a, c.b, { value: c.fee });
       await reveal(c, r1);
       const child = await c.game.rollResultTokenId(r1);
-      const lineOfChild = (await c.nft.getSeed(child)).line;
       const before = await ethers.provider.getBalance(c.player.address);
       const tx = await c.game.connect(c.player).breed(child, c.a, { value: c.fee * 4n });
       const rc = await tx.wait();
       expect(before - (await ethers.provider.getBalance(c.player.address))).to.equal(c.fee + rc.gasUsed * tx.gasPrice);
-      if (Number(lineOfChild) > 8) expect(await c.nft.exists(child)).to.equal(false);
+      expect(await c.nft.exists(child)).to.equal(false); // burned whatever its line: base lines too when it fell back
     });
   });
 
