@@ -68,9 +68,13 @@ export interface Params {
   orderFruitCount: readonly [readonly [number, number], readonly [number, number], readonly [number, number]];
   /** Login streak rewards for days 1..7 (day 7 is the capstone). A week = 120 (Bloom Feed at 40), under 2 base harvests (~130). */
   streakRewards: readonly { coins: number; items: readonly string[] }[];
-  // Showcase fruit NFTs [LOCKED]. Minting is not built yet; whoever builds it must read these.
+  // Showcase fruit NFTs [LOCKED]. Only the browser demo (game/demo.ts) mints so far; a contract must read these too.
   nftCapPerLinePerSeason: Readonly<Record<"mythic" | "legendary", number>>;
   showcaseMintPerDay: number; // per player
+  /** [OPEN] placeholders for the demo: the owner has not set these prices. */
+  showcaseMintFeeCoins: number;
+  contestEntryCoins: number;
+  contestBurnPct: number; // part of the entry fees that is burned (doc: 10%)
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -130,6 +134,9 @@ export const DEFAULT_PARAMS: Params = {
   ],
   nftCapPerLinePerSeason: { mythic: 10, legendary: 50 },
   showcaseMintPerDay: 1,
+  showcaseMintFeeCoins: 100,
+  contestEntryCoins: 20,
+  contestBurnPct: 10,
 };
 
 /** Highest accepted demo multiplier. */
