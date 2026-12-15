@@ -1,6 +1,6 @@
 // Chain adapters (contract interface rev 2). Build Registry lines and plants straight from the contract views:
 //   game.lines(lineId) -> (parentA, parentB, depth, genotype, muV, muB, muL, h2, sig1, sig2, w0g, part, discoverer, discoveredAt, name)
-//   nft.getSeed(tokenId) -> (line, v, b, l, trait1, trait2, harvestsUsed, parentA, parentB, cloneOf, rollId, breeder, solanaPassport)
+//   nft.getSeed(tokenId) -> (line, v, b, l, trait1, trait2, harvestsUsed, parentA, parentB, cloneOf, rollId, breeder)
 // Pass the ethers Result as is (named fields work) or a plain object with those names. Numbers may be bigint,
 // number or decimal string.
 
@@ -40,7 +40,6 @@ export interface ChainSeed {
   cloneOf: ChainNum;
   rollId: ChainNum;
   breeder?: string;
-  solanaPassport?: string;
 }
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";

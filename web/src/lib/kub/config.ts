@@ -9,9 +9,7 @@ import mainnetDeployment from "../../../../contracts/deployments/mainnet.json";
 
 const ENV_NET = process.env.NEXT_PUBLIC_KUB_NETWORK;
 const MAINNET_ADDRESSES_CONFIGURED = Boolean(
-  process.env.NEXT_PUBLIC_GROVE_GAME_ADDRESS ||
-    process.env.NEXT_PUBLIC_GROVE_NFT_ADDRESS ||
-    process.env.NEXT_PUBLIC_GROVE_TOKEN_ADDRESS,
+  process.env.NEXT_PUBLIC_GROVE_GAME_ADDRESS || process.env.NEXT_PUBLIC_GROVE_NFT_ADDRESS,
 );
 
 export const IS_MAINNET =
@@ -40,7 +38,9 @@ export const KUB_NET = IS_MAINNET
 interface Deployment {
   PixelGroveGame: string;
   PixelGroveNFT: string;
-  GroveToken: string;
+  /** Absent in deployments made before the seed market and the Solana pass existed. */
+  PixelGroveMarket?: string;
+  SolanaGreenhousePass?: string;
   MockUSDT?: string;
 }
 
@@ -56,10 +56,12 @@ const MAINNET_USDT = "0x21CdC3706B8C7B1836Df0E533Dd884069521350B";
 export const CONTRACTS = {
   groveGame: process.env.NEXT_PUBLIC_GROVE_GAME_ADDRESS || DEPLOYMENT.PixelGroveGame || "",
   groveNft: process.env.NEXT_PUBLIC_GROVE_NFT_ADDRESS || DEPLOYMENT.PixelGroveNFT || "",
-  groveToken: process.env.NEXT_PUBLIC_GROVE_TOKEN_ADDRESS || DEPLOYMENT.GroveToken || "",
+  groveMarket: process.env.NEXT_PUBLIC_GROVE_MARKET_ADDRESS || DEPLOYMENT.PixelGroveMarket || "",
+  solanaPass: process.env.NEXT_PUBLIC_SOLANA_PASS_ADDRESS || DEPLOYMENT.SolanaGreenhousePass || "",
   usdt: process.env.NEXT_PUBLIC_USDT_ADDRESS || (IS_MAINNET ? MAINNET_USDT : DEPLOYMENT.MockUSDT || ""),
   // Mainnet DeFi & Entropy addresses (from docs/ai-arcade.md)
   kkub: "0x67eBD850304c70d983B2d1b93ea79c7CD6c3F6b5",
+  kkubUnwrapper: "0xff76DD8086428EBC4Ed1b14B0e56E95eDc46a315",
   kublerxRouter: "0x6A37687F06780ee8B1b8634b7f7c053cCc58672a",
   kublerxQuoter: "0x63661462C66f13eD121f394Dc57726c1c33672de",
   durianEntropy: "0xa32236611eC11980B1F15760eB3432f7e25EFdC8",
@@ -86,11 +88,6 @@ export function explorerTokenUrl(token: string, tokenId: number | bigint): strin
 
 // Minimal ABIs used by the wallet panels (note: USDT approve omits `returns (bool)` per Tether spec)
 export { ERC20_ABI as USDT_ABI } from "./abi";
-
-export const GROVE_TOKEN_ABI = [
-  "function balanceOf(address) view returns (uint256)",
-  "function symbol() view returns (string)",
-];
 
 export const KUBLERX_QUOTER_ABI = [
   "function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160,uint32,uint256)",

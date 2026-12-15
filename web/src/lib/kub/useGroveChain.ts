@@ -12,6 +12,8 @@
 //   chain.harvest(seedId)           harvest + wait for HarvestResolved -> { rng, seedReturned, ... }
 //   chain.nameLine(lineId, name)    discoverer names a new line (chain.unnamedLines lists mine)
 //   chain.claimRecord(rollId, fruit), chain.buyUsdtBooster(1|2|3), chain.usdtFaucet()
+//   chain.listSeed / cancelListing / buyListing    seed market in USDT (reads: readListings in ./market)
+//   chain.claimPass(attestation)    record the server-attested Solana pass payment on KUB
 //   chain.rolls                     a RollSource for the game rules: breed/harvest return { rng, verdict },
 //                                   plant returns rngOf(seed.chain.rollId) for growSeconds
 //   chain.txs                       tx log with phase, message and KubScan links (explorerTxUrl)
@@ -49,6 +51,9 @@ import {
   type WorldRecord,
 } from "./grove";
 import { connectInjectedKubWallet, connectWalletConnectKub, isKubChain, switchToKubNetwork } from "./kubClient";
+import { type MarketListing, txBuyListing, txCancelListing, txListSeed } from "./market";
+import { txClaimPass } from "./solanaPass";
+import type { PassAttestation } from "@/lib/solana/pass";
 
 export interface ChainTx {
   id: number;
@@ -111,6 +116,12 @@ export interface GroveChain {
   claimRecord(rollId: bigint, fruit: number): Promise<{ hash: string; broken: boolean }>;
   buyUsdtBooster(item: BoosterId): Promise<{ hash: string; pod?: PodRoll }>;
   usdtFaucet(): Promise<{ hash: string }>;
+  /** Seed market (USDT): list escrows the seed; buy approves exactly the price, then pays. */
+  listSeed(tokenId: number, priceUsdt: string): Promise<{ hash: string }>;
+  cancelListing(tokenId: number): Promise<{ hash: string }>;
+  buyListing(listing: MarketListing): Promise<{ hash: string }>;
+  /** Solana Greenhouse Pass: record the server-attested Solana payment on KUB. */
+  claimPass(attestation: PassAttestation): Promise<{ hash: string }>;
   readRng(rollId: bigint): Promise<bigint>;
   rolls: ChainRollSource;
 }
@@ -240,6 +251,10 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
   );
   const buyUsdtBooster = useCallback((item: BoosterId) => run(`USDT booster ${item}`, (p, on) => txBuyUsdtBooster(p, item, on)), [run]);
   const usdtFaucet = useCallback(() => run("USDT faucet", (p, on) => txUsdtFaucet(p, on)), [run]);
+  const listSeed = useCallback((tokenId: number, price: string) => run(`List seed #${tokenId} for ${price} USDT`, (p, on) => txListSeed(p, tokenId, price, on)), [run]);
+  const cancelListing = useCallback((tokenId: number) => run(`Cancel listing #${tokenId}`, (p, on) => txCancelListing(p, tokenId, on)), [run]);
+  const buyListing = useCallback((l: MarketListing) => run(`Buy seed #${l.tokenId}`, (p, on) => txBuyListing(p, l, on)), [run]);
+  const claimPass = useCallback((a: PassAttestation) => run("Claim Greenhouse Pass", (p, on) => txClaimPass(p, a, on)), [run]);
 
   const rolls = useMemo<ChainRollSource>(
     () => ({
@@ -296,6 +311,10 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
     claimRecord,
     buyUsdtBooster,
     usdtFaucet,
+    listSeed,
+    cancelListing,
+    buyListing,
+    claimPass,
     readRng,
     rolls,
   };

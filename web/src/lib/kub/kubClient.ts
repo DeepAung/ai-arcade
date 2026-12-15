@@ -1,15 +1,14 @@
 "use client";
 
-import { BrowserProvider, Contract, formatUnits, parseEther } from "ethers";
+import { BrowserProvider, Contract, formatEther, formatUnits, parseEther, parseUnits } from "ethers";
 import {
   CONTRACTS,
-  GROVE_TOKEN_ABI,
   IS_MAINNET,
   KUBLERX_QUOTER_ABI,
   KUBLERX_ROUTER_ABI,
   KUB_NET,
 } from "./config";
-import { GAME_ABI, NFT_ABI } from "./abi";
+import { ERC20_ABI, KKUB_ABI, KKUB_UNWRAPPER_ABI, NFT_ABI } from "./abi";
 import { getReadProvider, legacyGasOpts } from "./rpc";
 import { readBalances, txBuyUsdtBooster as groveBuyUsdtBooster, txUsdtFaucet } from "./grove";
 
@@ -29,7 +28,6 @@ export interface DiscoveredWallet {
 
 export interface KubBalances {
   kub: string;
-  grove: string;
   usdt: string;
   usdtRaw: bigint;
   /** Seed NFTs held now. The seeds themselves come from useGroveChain() (rev 2). */
@@ -185,25 +183,15 @@ export async function fetchKubBalances(address: string): Promise<KubBalances> {
       ? new Contract(CONTRACTS.groveNft, NFT_ABI, getReadProvider()).balanceOf(address).then(Number)
       : Promise.resolve(0),
   ]);
-  return { kub: b.kub, grove: b.grove, usdt: b.usdt, usdtRaw: b.usdtRaw, nftCount };
+  return { kub: b.kub, usdt: b.usdt, usdtRaw: b.usdtRaw, nftCount };
 }
 
-// 1. Claim batched harvest GROVE tokens on-chain (5,000 per call, 10,000 per 24 h)
-export async function txClaimGroveCoins(provider: BrowserProvider, amountWhole: number): Promise<string> {
-  const signer = await provider.getSigner();
-  const game = new Contract(CONTRACTS.groveGame, ["function claimHarvestCoins(uint256 amountWei)"], signer);
-  const clamped = Math.min(5000, Math.max(1, Math.round(amountWhole)));
-  const tx = await game.claimHarvestCoins(parseEther(String(clamped)), await legacyGasOpts());
-  await tx.wait();
-  return tx.hash as string;
-}
-
-// 2. Testnet MockUSDT faucet (10 test USDT)
+// 1. Testnet MockUSDT faucet (10 test USDT)
 export async function txFaucetTestUsdt(provider: BrowserProvider): Promise<string> {
   return (await txUsdtFaucet(provider)).hash;
 }
 
-// 3. USDT greenhouse booster (1 = Starlit 0.05 USDT, 2 = pot 0.10 USDT, 3 = Mystery Seed Pod 0.05 USDT + a roll)
+// 2. USDT greenhouse booster (1 = Starlit 0.05 USDT, 2 = pot 0.10 USDT, 3 = Mystery Seed Pod 0.05 USDT + a roll)
 export async function txBuyUsdtBooster(
   provider: BrowserProvider,
   itemType: 1 | 2 | 3,
@@ -213,99 +201,101 @@ export async function txBuyUsdtBooster(
   return { hash: res.hash, mintedTokenId: res.pod?.tokenId };
 }
 
-// 6. KUBLERX Swap KUB -> USDT (Mainnet only, exact defi-master.md §7A)
+// 3. KUBLERX swaps between KUB and USDT (Mainnet only: the KKUB/USDT 0.05% pool, docs/ai-arcade.md defi-master §6-7)
+const POOL_FEE = 500;
+const SLIPPAGE_BPS = 100n; // 1%
+
+async function quoteExact(tokenIn: string, tokenOut: string, amountIn: bigint): Promise<bigint> {
+  const quoter = new Contract(CONTRACTS.kublerxQuoter, KUBLERX_QUOTER_ABI, getReadProvider());
+  const [out] = await quoter.quoteExactInputSingle.staticCall({ tokenIn, tokenOut, amountIn, fee: POOL_FEE, sqrtPriceLimitX96: 0 });
+  return out as bigint;
+}
+
 export async function quoteKubToUsdt(kubAmount: string): Promise<string> {
-  if (!IS_MAINNET) return (Number(kubAmount) * 0.443).toFixed(3);
-  const pub = getReadProvider();
-  const quoter = new Contract(CONTRACTS.kublerxQuoter, KUBLERX_QUOTER_ABI, pub);
-  const amountIn = parseEther(kubAmount);
-  const [out] = await quoter.quoteExactInputSingle.staticCall({
-    tokenIn: CONTRACTS.kkub,
-    tokenOut: CONTRACTS.usdt,
-    amountIn,
-    fee: 500,
-    sqrtPriceLimitX96: 0,
-  });
+  const out = await quoteExact(CONTRACTS.kkub, CONTRACTS.usdt, parseEther(kubAmount));
   return Number(formatUnits(out, 6)).toFixed(4);
 }
 
-export async function txSwapKubToUsdt(
-  provider: BrowserProvider,
-  kubAmount: string
-): Promise<string> {
-  if (!IS_MAINNET) {
-    throw new Error("KUBLERX KKUB/USDT pool is Mainnet-only. Use Test USDT Faucet on Testnet!");
-  }
-  const signer = await provider.getSigner();
-  const me = await signer.getAddress();
-  const amountIn = parseEther(kubAmount);
-  const pub = getReadProvider();
-  const quoter = new Contract(CONTRACTS.kublerxQuoter, KUBLERX_QUOTER_ABI, pub);
-  const [quotedOut] = await quoter.quoteExactInputSingle.staticCall({
-    tokenIn: CONTRACTS.kkub,
-    tokenOut: CONTRACTS.usdt,
-    amountIn,
-    fee: 500,
-    sqrtPriceLimitX96: 0,
-  });
+export async function quoteUsdtToKub(usdtAmount: string): Promise<string> {
+  const out = await quoteExact(CONTRACTS.usdt, CONTRACTS.kkub, parseUnits(usdtAmount, 6));
+  return Number(formatEther(out)).toFixed(4);
+}
 
-  const router = new Contract(CONTRACTS.kublerxRouter, KUBLERX_ROUTER_ABI, signer);
-  const deadline = Math.floor(Date.now() / 1000) + 600;
-  const params = {
-    tokenIn: CONTRACTS.kkub,
-    tokenOut: CONTRACTS.usdt,
-    fee: 500,
+async function swapParams(provider: BrowserProvider, tokenIn: string, tokenOut: string, amountIn: bigint) {
+  const me = await (await provider.getSigner()).getAddress();
+  const quotedOut = await quoteExact(tokenIn, tokenOut, amountIn);
+  return {
+    tokenIn,
+    tokenOut,
+    fee: POOL_FEE,
     recipient: me,
-    deadline,
+    deadline: Math.floor(Date.now() / 1000) + 600,
     amountIn,
-    amountOutMinimum: (quotedOut * 990n) / 1000n, // 1% slippage tolerance
+    amountOutMinimum: (quotedOut * (10_000n - SLIPPAGE_BPS)) / 10_000n,
     sqrtPriceLimitX96: 0,
   };
+}
+
+/** KUB -> USDT in one tx: the router wraps the KUB sent as value. */
+export async function txSwapKubToUsdt(provider: BrowserProvider, kubAmount: string): Promise<string> {
+  if (!IS_MAINNET) throw new Error("The KUBLERX KKUB/USDT pool is Mainnet-only. Use the Test USDT faucet on Testnet.");
+  const amountIn = parseEther(kubAmount);
+  const params = await swapParams(provider, CONTRACTS.kkub, CONTRACTS.usdt, amountIn);
+  const router = new Contract(CONTRACTS.kublerxRouter, KUBLERX_ROUTER_ABI, await provider.getSigner());
   await router.exactInputSingle.staticCall(params, { value: amountIn });
-  const tx = await router.exactInputSingle(params, {
-    value: amountIn,
-    ...(await legacyGasOpts()),
-  });
+  const tx = await router.exactInputSingle(params, { value: amountIn, ...(await legacyGasOpts()) });
   await tx.wait();
   return tx.hash as string;
 }
 
-// 7. Solana Cross-Chain -> Mint Solana Sunberry NFT on KUB
-export async function txClaimSolanaSunberryOnKub(
+/**
+ * USDT -> KUB: swap to KKUB (to the player), then unwrap through the Unwrapper.
+ * The router's unwrapWETH9 reverts on mainnet (KKUB.withdraw needs KYC). The Unwrapper pays with transfer(),
+ * so a smart-account wallet (KUB Wallet) cannot receive KUB from it: that player keeps KKUB (1:1 with KUB).
+ */
+export async function txSwapUsdtToKub(
   provider: BrowserProvider,
-  solanaTxSig: string
-): Promise<{ hash: string; tokenId: number }> {
+  usdtAmount: string,
+  onStatus?: (msg: string) => void,
+): Promise<{ hashes: string[]; unwrapped: boolean; kkubOut: string }> {
+  if (!IS_MAINNET) throw new Error("The KUBLERX KKUB/USDT pool is Mainnet-only.");
   const signer = await provider.getSigner();
-  const game = new Contract(CONTRACTS.groveGame, GAME_ABI, signer);
-  const tx = await game.claimSolanaSunberry(solanaTxSig, await legacyGasOpts());
-  const rc = await tx.wait();
-  let tokenId = 0;
-  for (const log of rc.logs) {
-    try {
-      const parsed = game.interface.parseLog(log);
-      if (parsed?.name === "SolanaSunberryClaimed") {
-        tokenId = Number(parsed.args.tokenId);
-      }
-    } catch {
-      // ignore
-    }
+  const me = await signer.getAddress();
+  const amountIn = parseUnits(usdtAmount, 6);
+  const hashes: string[] = [];
+
+  const usdt = new Contract(CONTRACTS.usdt, ERC20_ABI, signer);
+  const allowance: bigint = await usdt.allowance(me, CONTRACTS.kublerxRouter);
+  if (allowance < amountIn) {
+    onStatus?.("Approving USDT for the KUBLERX router...");
+    if (allowance > 0n) await (await usdt.approve(CONTRACTS.kublerxRouter, 0n, await legacyGasOpts())).wait(); // Tether: reset to 0 first
+    await (await usdt.approve(CONTRACTS.kublerxRouter, amountIn, await legacyGasOpts())).wait();
   }
-  return { hash: tx.hash as string, tokenId };
-}
 
-// 8. KUB -> Solana Passport Stamp (record Solana tx signature inside KUB NFT)
-export async function txStampSolanaPassportOnKub(
-  provider: BrowserProvider,
-  tokenId: number,
-  solanaTxSig: string
-): Promise<string> {
-  const signer = await provider.getSigner();
-  const game = new Contract(CONTRACTS.groveGame, GAME_ABI, signer);
-  const tx = await game.stampSolanaPassport(
-    tokenId,
-    solanaTxSig,
-    await legacyGasOpts()
-  );
-  await tx.wait();
-  return tx.hash as string;
+  const kkub = new Contract(CONTRACTS.kkub, KKUB_ABI, signer);
+  const before: bigint = await kkub.balanceOf(me);
+  const params = await swapParams(provider, CONTRACTS.usdt, CONTRACTS.kkub, amountIn);
+  const router = new Contract(CONTRACTS.kublerxRouter, KUBLERX_ROUTER_ABI, signer);
+  onStatus?.(`Swapping ${usdtAmount} USDT → KKUB on KUBLERX...`);
+  await router.exactInputSingle.staticCall(params);
+  const swapTx = await router.exactInputSingle(params, await legacyGasOpts());
+  await swapTx.wait();
+  hashes.push(swapTx.hash as string);
+  const kkubOut: bigint = (await kkub.balanceOf(me)) - before;
+
+  onStatus?.("Approving KKUB for the Unwrapper...");
+  await (await kkub.approve(CONTRACTS.kkubUnwrapper, kkubOut, await legacyGasOpts())).wait();
+
+  const unwrapper = new Contract(CONTRACTS.kkubUnwrapper, KKUB_UNWRAPPER_ABI, signer);
+  try {
+    await unwrapper.withdraw.staticCall(kkubOut);
+  } catch {
+    // Smart-account wallets cannot take the Unwrapper's 2,300-gas transfer(); the KKUB stays in the wallet.
+    return { hashes, unwrapped: false, kkubOut: formatEther(kkubOut) };
+  }
+  onStatus?.("Unwrapping KKUB → KUB...");
+  const unwrapTx = await unwrapper.withdraw(kkubOut, await legacyGasOpts());
+  await unwrapTx.wait();
+  hashes.push(unwrapTx.hash as string);
+  return { hashes, unwrapped: true, kkubOut: formatEther(kkubOut) };
 }

@@ -17,11 +17,10 @@ contract PixelGroveGameTestnet is PixelGroveGameBase {
     event RandomRequested(uint256 indexed id, address indexed player, uint64 atBlock);
 
     constructor(
-        address groveToken_,
         address groveNft_,
         address usdt_,
         address treasury_
-    ) PixelGroveGameBase(groveToken_, groveNft_, usdt_, treasury_) {}
+    ) PixelGroveGameBase(groveNft_, usdt_, treasury_) {}
 
     function randomnessFee() public pure override returns (uint256) {
         return 0;

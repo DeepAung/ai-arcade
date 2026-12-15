@@ -334,13 +334,13 @@ describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", funct
       await expect(c.game.connect(c.player).harvest(plant)).to.be.revertedWith("plant exhausted");
     });
 
-    it("seeds that did not come from a breed (mint, pod, Solana) are never used up", async function () {
+    it("seeds that did not come from a breed (mint, pod) are never used up", async function () {
       const c = await deployRigged();
       await c.usdt.connect(c.player).faucet(1_000_000);
       await c.usdt.connect(c.player).approve(await c.game.getAddress(), 50_000);
       await c.game.connect(c.player).buyUsdtBooster(3);
       await c.game.settleWith(await c.game.lastReqId(), 1n); // pod
-      await c.game.connect(c.player).claimSolanaSunberry("s".repeat(40));
+      await c.game.connect(c.player).mintBaseSeed(8);
       for (const id of [1, 2]) {
         expect(Number((await c.nft.getSeed(id)).parentA)).to.equal(0);
         for (let i = 0; i < 3; i++) await c.game.settleWith(await request(c, id), findReturnRng((d) => d >= 10n, BigInt(i)));

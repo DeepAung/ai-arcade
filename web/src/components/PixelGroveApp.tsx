@@ -1,12 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowserProvider } from "ethers";
 import {
   Backpack,
   BookOpen,
   CloudRain,
+  CloudSun,
   FlaskConical,
+  Loader2,
+  Rainbow,
   RotateCcw,
   Settings,
   ShoppingBasket,
@@ -20,7 +23,6 @@ import {
   VolumeX,
   Wallet,
   X,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -34,49 +36,56 @@ import { useGroveChain } from "@/lib/kub/useGroveChain";
 import { connectSolanaWallet } from "@/lib/solana/solanaClient";
 import { ChainHubPanel, UsdtShopPanel } from "./ChainPanels";
 import {
-  FRUIT_COLORS,
-  LEAF_COLORS,
-  MUTATION_CONFIG,
-  POT_UNLOCK_COSTS,
-  QUALITY_CONFIG,
-  RECIPES,
-  SPECIES,
-  SPECIES_MAP,
-  TIER_CONFIG,
+  BASE_LINES,
+  DEFAULT_PARAMS,
+  MUTATIONS,
+  QUALITIES,
   TRAIT_MAP,
-  WEATHER_CONFIG,
-  findRecipe,
-} from "@/game/data";
+  expressLine,
+  getDemoSpeed,
+  getInitialDemoSpeed,
+  harvestCycles,
+  isSeedConsumed,
+  lookName,
+  recipeLine,
+  seedPrice,
+  type BreedOutcome,
+  type MutationId,
+  type QualityId,
+  type Registry,
+  type Seed,
+} from "@/game/spec";
 import {
+  LOCAL_ROLLS,
+  MAX_LINE_NAME,
+  POT_COSTS,
   STORAGE_KEY,
-  addSeedToBag,
-  computeSpliceFee,
-  computeTraitBonusPct,
-  createEmptyPot,
-  createInitialState,
-  createPlantPot,
-  createSplicePot,
-  encodeSeedKey,
-  getTierFromSpecies,
+  breedSeeds,
+  buyStarter,
+  clearPot,
+  createGrove,
+  fastGrow,
   harvestPot,
-  isHeritageEligible,
-  makeStarterSeed,
-  normalizePots,
-  removeSeedFromBag,
-  rollMutationForWeather,
-} from "@/game/engine";
+  lineName,
+  loadGrove,
+  merchantPay,
+  nameLine,
+  plantSeed,
+  sellToMerchant,
+  setWeather,
+  suggestLineNames,
+  takeTrophy,
+  tick,
+  unlockPot,
+  weatherEffect,
+  type BasketFruit,
+  type GroveState,
+  type RollSource,
+  type Weather,
+} from "@/game/grove";
 import { isSfxMuted, setSfxMuted, sfx } from "@/game/sfx";
-import type {
-  GameState,
-  HarvestToast,
-  PendingNaming,
-  PotState,
-  SeedGenome,
-  SeedStack,
-  WeatherType,
-} from "@/game/types";
-import { PixelFruitIcon, PixelSeedIcon } from "./PixelArt";
-import { PotShelves, WindowScene } from "./GardenScene";
+import { PixelFruitIcon, PixelSeedIcon, lineArt, plantArt } from "./PixelArt";
+import { PotShelves, WEATHER_LABEL, WindowScene } from "./GardenScene";
 import { PanelHeading, TierBadge, formatRemaining } from "./ui";
 
 type TabId = "garden" | "bag" | "breed" | "almanac" | "shop" | "wallet";
@@ -91,22 +100,56 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: "wallet", label: "Wallet", icon: Wallet },
 ];
 
-const TOAST_TONE: Record<HarvestToast["tone"], string> = {
+interface Toast {
+  id: string;
+  title: string;
+  detail: string;
+  tone: "good" | "rare" | "warn" | "chain";
+}
+
+const TOAST_TONE: Record<Toast["tone"], string> = {
   good: "border-l-forest",
   rare: "border-l-gold",
   warn: "border-l-coral",
   chain: "border-l-sky",
 };
 
-const WEATHER_POOL: WeatherType[] = ["Clear", "Clear", "Rain", "Snow", "Meteor"];
+const OUTCOME_TITLE: Record<BreedOutcome, string> = {
+  same: "Same line",
+  known: "Known recipe",
+  discovered: "New line discovered!",
+  parentA: "Took after a parent",
+  parentB: "Took after a parent",
+};
 
-function WeatherIcon({ weather }: { weather: WeatherType }) {
+const QUALITY_COLOR: Record<QualityId, string> = {
+  poor: "#8a7b6a",
+  normal: "#247a55",
+  silver: "#6b7d8c",
+  gold: "#b07c00",
+  iridium: "#7f47b8",
+};
+
+const MUTATION_EMOJI: Record<MutationId, string> = {
+  wet: "💧",
+  frozen: "❄️",
+  golden: "✨",
+  starlit: "🌠",
+  rainbow: "🌈",
+};
+
+const mutationOf = (id: MutationId) => MUTATIONS.find((m) => m.id === id)!;
+const qualityOf = (id: QualityId) => QUALITIES.find((q) => q.id === id)!;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const coins = (n: number) => n.toLocaleString();
+
+function WeatherIcon({ weather }: { weather: Weather }) {
   if (weather === "Rain") return <CloudRain className="h-4 w-4 text-[#3f7fa3]" aria-hidden />;
   if (weather === "Snow") return <Snowflake className="h-4 w-4 text-[#4f95b8]" aria-hidden />;
-  if (weather === "Meteor" || weather === "SolarFlare") {
-    return <Sparkles className="h-4 w-4 text-violet-600" aria-hidden />;
-  }
-  return <Sun className="h-4 w-4 text-harvest-dark" aria-hidden />;
+  if (weather === "Meteor") return <Sparkles className="h-4 w-4 text-violet-600" aria-hidden />;
+  if (weather === "Golden") return <Sun className="h-4 w-4 text-amber-600" aria-hidden />;
+  if (weather === "Rainbow") return <Rainbow className="h-4 w-4 text-fuchsia-600" aria-hidden />;
+  return <CloudSun className="h-4 w-4 text-harvest-dark" aria-hidden />;
 }
 
 function PixelCoin({ size = 14 }: { size?: number }) {
@@ -122,55 +165,92 @@ function PixelCoin({ size = 14 }: { size?: number }) {
   );
 }
 
-function SeedSummary({ stack, showCount = true }: { stack: SeedStack; showCount?: boolean }) {
-  const sp = SPECIES_MAP[stack.genome.speciesId];
-  if (!sp) return null;
-  const g = stack.genome;
+/** Icon, line name and genes of one seed. */
+function SeedSummary({ seed, registry }: { seed: Seed; registry: Registry }) {
+  const starter = Boolean(seed.starter);
   return (
     <>
-      <PixelSeedIcon genome={g} size={34} />
+      <PixelSeedIcon art={plantArt(seed, registry.lines[seed.line])} size={34} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-[13px] font-bold">{g.cultivarName ?? sp.name}</span>
-          <TierBadge tier={sp.tier} />
-          {g.generation > 0 && (
-            <span className="text-[10px] font-semibold text-violet-700">G{g.generation}</span>
-          )}
+          <span className="truncate text-[13px] font-bold">{lineName(registry, seed.line)}</span>
+          <span
+            className={`shrink-0 rounded-[3px] px-1 text-[9px] font-semibold leading-[14px] ${
+              starter ? "bg-leaf/25 text-forest-dark" : "bg-violet-100 text-violet-800"
+            }`}
+          >
+            {starter ? "Starter" : `Gen ${seed.depth}`}
+          </span>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-ink-soft">
           <span className="tabular-nums">
-            V{g.v} B{g.b} L{g.l}
+            V{seed.genes.V} B{seed.genes.B} L{seed.genes.L}
           </span>
-          <span>· RP {sp.rp}</span>
-          {showCount && <span className="font-semibold text-ink">· ×{stack.count}</span>}
-          {g.traits.map((tid) => (
+          <span>· {starter ? "never used up" : `${plural(harvestCycles(seed.traits), "harvest")}, then used up`}</span>
+          {seed.traits.map((tid) => (
             <span key={tid} className="rounded-[3px] bg-gold/30 px-1 text-[10px] font-semibold text-amber-900">
-              {TRAIT_MAP[tid]?.name}
+              {TRAIT_MAP[tid]?.name ?? tid}
             </span>
           ))}
-          {g.traits.length > 0 && (
-            <span className="text-[10px] font-semibold text-forest">+{computeTraitBonusPct(g.traits)}% value</span>
-          )}
         </div>
       </div>
     </>
   );
 }
 
-export default function PixelGroveApp() {
-  const [state, setState] = useState<GameState>(() => createInitialState());
+/** One fruit: icon, line, tier, quality, weight and weather mutation. The caller adds the price or the trophy button. */
+function FruitRow({ fruit, registry, children }: { fruit: BasketFruit; registry: Registry; children?: React.ReactNode }) {
+  const m = fruit.mutation ? mutationOf(fruit.mutation) : null;
+  return (
+    <div className="tile flex items-center gap-2.5 p-2">
+      <PixelFruitIcon art={lineArt(registry.lines[fruit.line])} mutation={fruit.mutation} size={30} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold">
+          <span className="truncate">{lineName(registry, fruit.line)}</span>
+          <TierBadge tier={fruit.tier} />
+          {m && (
+            <span className="text-[10px] font-semibold text-violet-700">
+              {MUTATION_EMOJI[m.id]} {m.name} ×{m.multiplier}
+            </span>
+          )}
+        </div>
+        <div className="text-[11px] text-ink-soft">
+          <span className="font-semibold" style={{ color: QUALITY_COLOR[fruit.quality] }}>
+            {qualityOf(fruit.quality).name}
+          </span>{" "}
+          · {coins(fruit.weightG)} g
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The game on spec rev 2 rules. All rules live in @/game/spec and @/game/grove (pure, tested); this component
+ * only calls them and shows the result. `rolls` is the seam to the chain: the default rolls a local random
+ * number; the chain layer passes its own (same shape) so the browser recomputes from the contract's stored rng.
+ */
+export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSource } = {}) {
+  // The grove is one immutable value; each action swaps in the result of a pure function.
+  const [grove, setGrove] = useState<GroveState>(() => createGrove());
+  const groveRef = useRef(grove);
+  groveRef.current = grove;
   const [hydrated, setHydrated] = useState(false);
   const [now, setNow] = useState<number>(() => Date.now());
+  const [speed, setSpeed] = useState(getInitialDemoSpeed);
   const [activeTab, setActiveTab] = useState<TabId>("garden");
-  const [selectedPotId, setSelectedPotId] = useState<number>(0);
-  const [spliceKeyA, setSpliceKeyA] = useState<string>("");
-  const [spliceKeyB, setSpliceKeyB] = useState<string>("");
+  const [plantPotId, setPlantPotId] = useState<number | null>(null);
+  const [pickA, setPickA] = useState<number | null>(null);
+  const [pickB, setPickB] = useState<number | null>(null);
   const [muted, setMuted] = useState(false);
-  const [toasts, setToasts] = useState<HarvestToast[]>([]);
-  const [pendingNaming, setPendingNaming] = useState<PendingNaming | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [naming, setNaming] = useState<{ lineId: string; suggestions: string[] } | null>(null);
   const [customName, setCustomName] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [plantPotId, setPlantPotId] = useState<number | null>(null);
+  const [lastHarvest, setLastHarvest] = useState<{ fruits: BasketFruit[]; seedReturned: boolean } | null>(null);
+  const [busyMsg, setBusyMsg] = useState("");
+  const inFlight = useRef(false);
 
   // KUB & Solana live wallet states
   const [kubProvider, setKubProvider] = useState<BrowserProvider | null>(null);
@@ -181,34 +261,28 @@ export default function PixelGroveApp() {
   const [kubBalances, setKubBalances] = useState<KubBalances | null>(null);
   const [solanaAddress, setSolanaAddress] = useState("");
   const [solanaBalance, setSolanaBalance] = useState("0");
-  const [chainBusyMsg, setChainBusyMsg] = useState("");
 
-  const pushToast = useCallback(
-    (title: string, detail: string, tone: HarvestToast["tone"] = "good") => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [{ id, title, detail, tone }, ...prev].slice(0, 4));
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4200);
-    },
-    []
-  );
+  const pushToast = useCallback((title: string, detail: string, tone: Toast["tone"] = "good") => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [{ id, title, detail, tone }, ...prev].slice(0, 4));
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Hydrate saved state from localStorage
+  // After mount: read ?demo= (not during render: no hydration mismatch), load the saved grove, reopen an unnamed line.
   useEffect(() => {
+    setSpeed(getDemoSpeed());
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as GameState;
-        if (parsed && Array.isArray(parsed.pots) && Array.isArray(parsed.seeds)) {
-          setState({ ...parsed, pots: normalizePots(parsed.pots) });
-        }
-      }
+      const saved = loadGrove(localStorage.getItem(STORAGE_KEY));
+      if (saved) setGrove(saved);
+      const unnamed = Object.values((saved ?? groveRef.current).registry.lines).find((l) => !l.isBase && l.name === l.id);
+      if (unnamed) openNaming(unnamed.id, suggestLineNames(unnamed));
     } catch {
-      // Ignore invalid storage
+      // Storage can be unavailable (private mode): play without saving.
     }
     setHydrated(true);
   }, []);
@@ -217,453 +291,186 @@ export default function PixelGroveApp() {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(grove));
     } catch {
       // Ignore quota errors
     }
-  }, [state, hydrated]);
+  }, [grove, hydrated]);
 
-  // Live tick loop (250ms): updates timers, completes growing pots, rotates weather
+  // Live tick loop (250ms): updates timers and rotates the weather when the current one ends.
   useEffect(() => {
     const interval = setInterval(() => {
       const t = Date.now();
       setNow(t);
-      setState((prev) => {
-        let changed = false;
-        let nextWeather = prev.weather;
-        let nextWeatherUntil = prev.weatherUntil;
-
-        if (t >= prev.weatherUntil) {
-          nextWeather =
-            WEATHER_POOL[Math.floor(Math.random() * WEATHER_POOL.length)];
-          nextWeatherUntil = t + 75_000;
-          changed = true;
-        }
-
-        const nextPots = prev.pots.map((pot): PotState => {
-          if (pot.mode !== "growing") return pot;
-          if (t - pot.plantedAt >= pot.durationMs) {
-            changed = true;
-            if (pot.recipeMatched && pot.spliceSucceeded === false) {
-              return { ...pot, mode: "withered" };
-            }
-            const rolledMut = rollMutationForWeather(nextWeather);
-            return { ...pot, mode: "ready", mutation: rolledMut };
-          }
-          return pot;
-        });
-
-        if (!changed) return prev;
-        return {
-          ...prev,
-          weather: nextWeather,
-          weatherUntil: nextWeatherUntil,
-          pots: nextPots,
-        };
-      });
+      const next = tick(groveRef.current, t);
+      if (next !== groveRef.current) setGrove(next);
     }, 250);
     return () => clearInterval(interval);
   }, []);
 
-  // Keep selected splice keys valid if seed stacks are consumed
+  // Keep the breeding picks on seeds that are still in the bag
   useEffect(() => {
-    if (spliceKeyA && !state.seeds.some((s) => s.key === spliceKeyA)) {
-      setSpliceKeyA("");
-    }
-    if (spliceKeyB && !state.seeds.some((s) => s.key === spliceKeyB)) {
-      setSpliceKeyB("");
-    }
-  }, [state.seeds, spliceKeyA, spliceKeyB]);
+    if (pickA !== null && !grove.seeds.some((s) => s.id === pickA)) setPickA(null);
+    if (pickB !== null && !grove.seeds.some((s) => s.id === pickB)) setPickB(null);
+  }, [grove.seeds, pickA, pickB]);
 
-  const emptyPots = useMemo(
-    () => state.pots.filter((p) => p.unlocked && p.mode === "empty"),
-    [state.pots]
-  );
-
-  const targetPotId = useMemo(() => {
-    const chosen = state.pots[selectedPotId];
-    if (chosen && chosen.unlocked && chosen.mode === "empty") return chosen.id;
-    return emptyPots[0]?.id ?? -1;
-  }, [state.pots, selectedPotId, emptyPots]);
-
-  const seedStackA = state.seeds.find((s) => s.key === spliceKeyA);
-  const seedStackB = state.seeds.find((s) => s.key === spliceKeyB);
-
-  const splicePreview = useMemo(() => {
-    if (!seedStackA || !seedStackB) return null;
-    if (seedStackA.key === seedStackB.key && seedStackA.count < 2) return null;
-    const fee = computeSpliceFee(
-      seedStackA.genome.speciesId,
-      seedStackB.genome.speciesId
-    );
-    const matched = findRecipe(
-      seedStackA.genome.speciesId,
-      seedStackB.genome.speciesId
-    );
-    const recipeKey = matched
-      ? `${[seedStackA.genome.speciesId, seedStackB.genome.speciesId].sort().join("+")}=${matched}`
-      : null;
-    const alreadyKnown = recipeKey
-      ? state.discoveredRecipes.includes(recipeKey)
-      : false;
-    const targetTier = matched ? getTierFromSpecies(matched) : null;
-    const successPct = targetTier
-      ? Math.round(
-          Math.min(
-            0.98,
-            TIER_CONFIG[targetTier].spliceSuccessRate +
-              (state.weather === "SolarFlare" ? 0.1 : 0)
-          ) * 100
-        )
-      : 100;
-    return { fee, matched, alreadyKnown, targetTier, successPct };
-  }, [seedStackA, seedStackB, state.discoveredRecipes, state.weather]);
-
-  // Trigger AI Cultivar Naming modal on first discovery
-  const triggerCultivarNaming = useCallback(async (genome: SeedGenome) => {
-    const sp = SPECIES_MAP[genome.speciesId];
-    if (!sp) return;
-    const primaryTrait = genome.traits[0];
-    const discoveryKey = `${genome.speciesId}::${primaryTrait ?? "base"}`;
-    setCustomName("");
-    setPendingNaming({
-      discoveryKey,
-      speciesId: genome.speciesId,
-      traitId: primaryTrait,
-      genome,
-      suggestions: [],
-      loading: true,
-    });
-
+  /**
+   * Runs one game action. Actions await a roll (instant locally, a transaction on chain), then read the grove
+   * again, so a weather change that lands meanwhile is kept. One action at a time: two clicks cannot race.
+   */
+  const play = async (msg: string, failTitle: string, action: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusyMsg(msg);
     try {
-      const res = await fetch("/api/name-cultivar", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          speciesName: sp.name,
-          tier: sp.tier,
-          element: sp.element,
-          traits: genome.traits.map((id) => TRAIT_MAP[id]?.name ?? id),
-          leafColorName: LEAF_COLORS[genome.leafColor]?.name,
-          fruitColorName: FRUIT_COLORS[genome.fruitColor]?.name,
-          generation: genome.generation,
-        }),
-      });
-      const data = await res.json();
-      setPendingNaming((curr) =>
-        curr && curr.discoveryKey === discoveryKey
-          ? {
-              ...curr,
-              suggestions: data.suggestions ?? [sp.name],
-              source: data.source,
-              loading: false,
-            }
-          : curr
-      );
-    } catch {
-      setPendingNaming((curr) =>
-        curr
-          ? {
-              ...curr,
-              suggestions: [`Gilded ${sp.name}`, `Emerald ${sp.name}`, `Starlit ${sp.name}`],
-              source: "local",
-              loading: false,
-            }
-          : null
-      );
+      await action();
+    } catch (e) {
+      pushToast(failTitle, e instanceof Error ? e.message : "Try again.", "warn");
+    } finally {
+      inFlight.current = false;
+      setBusyMsg("");
     }
-  }, []);
-
-  const handleConfirmCultivarName = (chosenName: string) => {
-    if (!pendingNaming) return;
-    const finalName = chosenName.trim() || SPECIES_MAP[pendingNaming.speciesId]?.name || "Rare Cultivar";
-    const key = pendingNaming.discoveryKey;
-    const targetSeedKey = encodeSeedKey(pendingNaming.genome);
-
-    setState((prev) => ({
-      ...prev,
-      discoveries: {
-        ...prev.discoveries,
-        [key]: {
-          key,
-          speciesId: pendingNaming.speciesId,
-          traitId: pendingNaming.traitId,
-          cultivarName: finalName,
-          discoveredAt: Date.now(),
-        },
-      },
-      seeds: prev.seeds.map((s) =>
-        s.key === targetSeedKey
-          ? { ...s, genome: { ...s.genome, cultivarName: finalName } }
-          : s
-      ),
-    }));
-    sfx.rareDiscovery();
-    pushToast("Cultivar Named!", `"${finalName}" recorded in your Almanac.`, "rare");
-    setPendingNaming(null);
   };
 
-  const handleSplice = () => {
-    if (!seedStackA || !seedStackB || !splicePreview) return;
-    if (targetPotId < 0) {
-      pushToast("No Empty Pot", "Harvest or unlock a pot first!", "warn");
-      return;
-    }
-    if (state.coins < splicePreview.fee) {
-      pushToast("Not Enough Coins", `Need ${splicePreview.fee} Grove Coins to splice.`, "warn");
-      return;
-    }
+  const openNaming = (lineId: string, suggestions: string[]) => {
+    setCustomName("");
+    setNaming({ lineId, suggestions });
+  };
 
-    const { pot, recipeMatched, resultSpeciesId } = createSplicePot(
-      targetPotId,
-      seedStackA.genome,
-      seedStackB.genome,
-      state.arcadeMode,
-      state.weather
-    );
-
-    const recipeKey =
-      recipeMatched && pot.spliceSucceeded
-        ? `${[seedStackA.genome.speciesId, seedStackB.genome.speciesId].sort().join("+")}=${resultSpeciesId}`
-        : null;
-
-    setState((prev) => {
-      let nextSeeds = removeSeedFromBag(prev.seeds, seedStackA.key, 1);
-      nextSeeds = removeSeedFromBag(nextSeeds, seedStackB.key, 1);
-      const nextPots = prev.pots.map((p) => (p.id === targetPotId ? pot : p));
-      const nextRecipes =
-        recipeKey && !prev.discoveredRecipes.includes(recipeKey)
-          ? [...prev.discoveredRecipes, recipeKey]
-          : prev.discoveredRecipes;
-      return {
-        ...prev,
-        coins: prev.coins - splicePreview.fee,
-        totalSplices: prev.totalSplices + 1,
-        seeds: nextSeeds,
-        pots: nextPots,
-        discoveredRecipes: nextRecipes,
-      };
+  const handlePlant = (seedId: number, potId: number) =>
+    play("Planting…", "Could not plant", async () => {
+      const seed = groveRef.current.seeds.find((s) => s.id === seedId)?.seed;
+      if (!seed) return;
+      const growRoll = await rolls.plant(seed);
+      const g = groveRef.current;
+      const next = plantSeed(g, seedId, potId, growRoll, speed, Date.now());
+      if (next === g) return;
+      setGrove(next);
+      setPlantPotId(null);
+      sfx.plant();
+      pushToast(`Planted in pot #${potId + 1}`, `${lineName(next.registry, seed.line)} is growing.`);
     });
 
-    sfx.splice();
-    pushToast(
-      `Spliced in Pot #${targetPotId + 1}`,
-      recipeMatched
-        ? "Mystery hybrid germinating — wait to reveal the result!"
-        : "Cross-breeding genes & rolling new cultivar traits!",
-      "good"
-    );
-  };
-
-  const handlePlantSingle = (seedKey: string) => {
-    const stack = state.seeds.find((s) => s.key === seedKey);
-    if (!stack) return;
-    if (targetPotId < 0) {
-      pushToast("No Empty Pot", "Harvest or unlock a pot first!", "warn");
-      return;
-    }
-    const pot = createPlantPot(targetPotId, stack.genome, state.arcadeMode);
-    setState((prev) => ({
-      ...prev,
-      seeds: removeSeedFromBag(prev.seeds, seedKey, 1),
-      pots: prev.pots.map((p) => (p.id === targetPotId ? pot : p)),
-    }));
-    sfx.plant();
-    pushToast(
-      `Planted in Pot #${targetPotId + 1}`,
-      `${SPECIES_MAP[stack.genome.speciesId]?.name} is growing!`,
-      "good"
-    );
-  };
-
-  const handleFastGrow = (potId: number) => {
-    setState((prev) => ({
-      ...prev,
-      pots: prev.pots.map((p) =>
-        p.id === potId && p.mode === "growing"
-          ? { ...p, plantedAt: Date.now() - p.durationMs }
-          : p
-      ),
-    }));
-  };
-
-  const handleHarvestOrSalvage = (potId: number) => {
-    const pot = state.pots[potId];
-    if (!pot) return;
-
-    if (pot.mode === "withered") {
-      const rescued = pot.refundSeed;
-      setState((prev) => ({
-        ...prev,
-        seeds: rescued ? addSeedToBag(prev.seeds, rescued, 1) : prev.seeds,
-        pots: prev.pots.map((p) => (p.id === potId ? createEmptyPot(potId) : p)),
-      }));
-      sfx.wither();
-      pushToast(
-        "Splice Withered at 25%",
-        rescued
-          ? `Salvaged 1 ${SPECIES_MAP[rescued.speciesId]?.name} parent seed.`
-          : "Pot cleared.",
-        "warn"
-      );
-      return;
-    }
-
-    if (pot.mode !== "ready" || !pot.genome) return;
-
-    const { fruits, returnedSeeds, nextPot } = harvestPot(
-      pot,
-      state.weather,
-      state.merchantSoldBySpecies,
-      state.arcadeMode
-    );
-
-    const harvestedGenome = pot.genome;
-    const sp = SPECIES_MAP[harvestedGenome.speciesId];
-    const primaryTrait = harvestedGenome.traits[0];
-    const discoveryKey = `${harvestedGenome.speciesId}::${primaryTrait ?? "base"}`;
-    const isBrandNewDiscovery =
-      !state.discoveries[discoveryKey] &&
-      (sp?.tier !== "Common" || Boolean(primaryTrait));
-
-    let bestNewKg = state.heaviestFruitKg;
-    let bestNewName = state.heaviestFruitName;
-    for (const f of fruits) {
-      if (f.weightKg > bestNewKg) {
-        bestNewKg = f.weightKg;
-        bestNewName = `${SPECIES_MAP[f.speciesId]?.name ?? f.speciesId} (${f.weightKg.toFixed(2)} kg)`;
+  const handleBreed = () => {
+    const aId = pickA;
+    const bId = pickB;
+    if (aId === null || bId === null) return;
+    return play("Breeding…", "Breeding failed", async () => {
+      const before = groveRef.current;
+      const a = before.seeds.find((s) => s.id === aId)?.seed;
+      const b = before.seeds.find((s) => s.id === bId)?.seed;
+      if (!a || !b) return;
+      const roll = await rolls.breed(a, b);
+      const done = breedSeeds(groveRef.current, aId, bId, roll);
+      setGrove(done.state);
+      const child = lineName(done.state.registry, done.result.child.line);
+      if (done.newLineId) {
+        sfx.rareDiscovery();
+        openNaming(done.newLineId, suggestLineNames(done.state.registry.lines[done.newLineId]));
+        pushToast(OUTCOME_TITLE.discovered, "You found it first: name it for the Codex.", "rare");
+      } else {
+        sfx.splice();
+        const detail = {
+          same: `A fresh ${child} seed with new V/B/L.`,
+          known: `This pair always gives ${child}.`,
+          parentA: `The child is a ${child} seed, one parent's line.`,
+          parentB: `The child is a ${child} seed, one parent's line.`,
+          discovered: "",
+        }[done.result.outcome];
+        pushToast(OUTCOME_TITLE[done.result.outcome], `${detail} It is in your bag.`, "good");
       }
-    }
-
-    setState((prev) => {
-      let nextSeeds = prev.seeds;
-      for (const rs of returnedSeeds) {
-        nextSeeds = addSeedToBag(nextSeeds, rs, 1);
-      }
-      return {
-        ...prev,
-        totalHarvests: prev.totalHarvests + 1,
-        seeds: nextSeeds,
-        fruits: [...fruits, ...prev.fruits].slice(0, 60),
-        pots: prev.pots.map((p) => (p.id === potId ? nextPot : p)),
-        heaviestFruitKg: bestNewKg,
-        heaviestFruitName: bestNewName,
-      };
     });
+  };
 
-    const totalVal = fruits.reduce((a, b) => a + b.sellValue, 0);
-    const mutLabel =
-      pot.mutation !== "None" ? ` [${MUTATION_CONFIG[pot.mutation].emoji} ${pot.mutation}!]` : "";
-
-    if (isBrandNewDiscovery) {
-      sfx.rareDiscovery();
-      triggerCultivarNaming(harvestedGenome);
-    } else {
+  const handleHarvest = (potId: number) =>
+    play("Harvesting…", "Harvest failed", async () => {
+      const plant = groveRef.current.pots.find((p) => p.id === potId)?.plant;
+      if (!plant) return;
+      const { rng } = await rolls.harvest(plant.seed);
+      const done = harvestPot(groveRef.current, potId, rng, speed, Date.now());
+      if (!done) return;
+      setGrove(done.state);
+      setLastHarvest({ fruits: done.fruits, seedReturned: done.seedReturned });
       sfx.harvest();
-    }
+      const after = done.state.pots.find((p) => p.id === potId)?.plant;
+      const again = !after
+        ? "The plant is used up."
+        : `It grows again${after.cycle > 0 ? ` (${after.cycle + 1}/${harvestCycles(after.seed.traits)}).` : "."}`;
+      pushToast(
+        `Harvested ${plural(done.fruits.length, "fruit")}`,
+        `Worth ${coins(done.fruits.reduce((sum, f) => sum + f.price, 0))} coins at the listed price · ${done.seedReturned ? "+1 seed returned (10% chance) · " : ""}${again}`,
+        done.fruits.some((f) => f.mutation) ? "rare" : "good"
+      );
+    });
 
-    pushToast(
-      `Harvested ${sp?.name ?? "Tree"}${mutLabel}`,
-      `+${fruits.length} fruit (~${totalVal} coins) · +${returnedSeeds.length} seed${returnedSeeds.length === 1 ? "" : "s"}`,
-      pot.mutation !== "None" || sp?.tier === "Legendary" || sp?.tier === "Mythic"
-        ? "rare"
-        : "good"
-    );
+  const confirmName = (name: string) => {
+    if (!naming) return;
+    const next = nameLine(groveRef.current, naming.lineId, name);
+    setGrove(next);
+    setNaming(null);
+    sfx.rareDiscovery();
+    pushToast(`"${lineName(next.registry, naming.lineId)}" named`, "Recorded in your Codex.", "rare");
   };
 
-  const handleSellAllFruits = () => {
-    if (state.fruits.length === 0) return;
-    let earned = 0;
-    const nextSold = { ...state.merchantSoldBySpecies };
-    for (const f of state.fruits) {
-      earned += f.sellValue;
-      nextSold[f.speciesId] = (nextSold[f.speciesId] ?? 0) + 1;
-    }
-    setState((prev) => ({
-      ...prev,
-      coins: prev.coins + earned,
-      unclaimedOnChainCoins: prev.unclaimedOnChainCoins + earned,
-      fruits: [],
-      merchantSoldBySpecies: nextSold,
-    }));
+  const handleSellAll = () => {
+    const sold = sellToMerchant(groveRef.current);
+    if (sold.earned === 0) return;
+    setGrove(sold.state);
     sfx.coin();
+    const kept = sold.state.fruits.length;
     pushToast(
-      `Sold All Fruits (+${earned} Coins)`,
-      "Also queued for KUB Mainnet GroveToken claim!",
+      `Sold ${plural(groveRef.current.fruits.length - kept, "fruit")} (+${coins(sold.earned)} coins)`,
+      kept > 0
+        ? `${kept} worth more than the merchant cap of ${coins(DEFAULT_PARAMS.merchantCapCoins)} stay in the basket.`
+        : "The basket is empty.",
       "good"
     );
   };
 
-  const handleBuyCommonSeed = (speciesId: string) => {
-    const sp = SPECIES_MAP[speciesId];
-    if (!sp || !sp.shopPrice) return;
-    if (state.coins < sp.shopPrice) {
-      pushToast("Not Enough Coins", `Need ${sp.shopPrice} coins.`, "warn");
-      return;
-    }
-    setState((prev) => ({
-      ...prev,
-      coins: prev.coins - sp.shopPrice!,
-      seeds: addSeedToBag(prev.seeds, makeStarterSeed(speciesId), 1),
-    }));
+  const handleTrophy = (fruitId: number) => {
+    const got = takeTrophy(groveRef.current, fruitId);
+    if (got.coins === 0) return;
+    setGrove(got.state);
     sfx.coin();
-    pushToast("Seed Bought", `+1 ${sp.name} seed added to bag.`, "good");
+    pushToast("Codex trophy!", `+${coins(got.coins)} coins for a fruit above the merchant cap.`, "rare");
   };
 
-  const handleSellSurplusSeed = (seedKey: string) => {
-    const stack = state.seeds.find((s) => s.key === seedKey);
-    if (!stack) return;
-    const sp = SPECIES_MAP[stack.genome.speciesId];
-    const refund = Math.max(3, Math.round((sp?.shopPrice ?? 20) * 0.15));
-    setState((prev) => ({
-      ...prev,
-      coins: prev.coins + refund,
-      seeds: removeSeedFromBag(prev.seeds, seedKey, 1),
-    }));
+  const handleBuyStarter = (lineId: string) => {
+    const next = buyStarter(groveRef.current, lineId);
+    if (next === groveRef.current) {
+      pushToast("Not enough coins", `A ${lineName(groveRef.current.registry, lineId)} starter costs ${coins(seedPrice(lineId) ?? 0)} coins.`, "warn");
+      return;
+    }
+    setGrove(next);
     sfx.coin();
+    pushToast("Starter bought", `${lineName(next.registry, lineId)} is in your bag and is never used up.`);
   };
 
   const handleUnlockPot = (potId: number) => {
-    const cost = POT_UNLOCK_COSTS[potId];
-    if (state.coins < cost) {
-      pushToast("Not Enough Coins", `Unlocking Pot #${potId + 1} costs ${cost} coins.`, "warn");
+    const next = unlockPot(groveRef.current, potId);
+    if (next === groveRef.current) {
+      pushToast("Not enough coins", `Unlocking pot #${potId + 1} costs ${coins(POT_COSTS[potId])} coins.`, "warn");
       return;
     }
-    setState((prev) => ({
-      ...prev,
-      coins: prev.coins - cost,
-      pots: prev.pots.map((p) => (p.id === potId ? { ...p, unlocked: true } : p)),
-    }));
+    setGrove(next);
     sfx.rareDiscovery();
-    pushToast(`Pot #${potId + 1} Unlocked!`, "More room for hybrid splicing.", "good");
+    pushToast(`Pot #${potId + 1} unlocked`, "More room for new lines.");
   };
 
-  const handleTriggerWeather = (w: WeatherType) => {
-    setState((prev) => ({
-      ...prev,
-      weather: w,
-      weatherUntil: Date.now() + 90_000,
-    }));
+  const handleWeather = (w: Weather) => {
+    const next = setWeather(groveRef.current, w, Date.now());
+    setGrove(next);
     sfx.rareDiscovery();
-    pushToast(
-      `Weather: ${WEATHER_CONFIG[w].label}`,
-      WEATHER_CONFIG[w].desc,
-      "rare"
-    );
+    pushToast(`Weather: ${WEATHER_LABEL[w]}`, weatherEffect(next), "rare");
   };
 
   const handleResetGame = () => {
-    if (!window.confirm("Reset your grove? Seeds, fruits and pots go back to the starter set.")) return;
-    setState(createInitialState());
-    setSpliceKeyA("");
-    setSpliceKeyB("");
+    if (!window.confirm("Reset your grove? Seeds, fruits, lines and pots go back to the starter set.")) return;
+    setGrove(createGrove());
+    setLastHarvest(null);
+    setNaming(null);
     setMenuOpen(false);
-    pushToast("Fresh Grove Ready", "Starter seeds & 450 Grove Coins restored.", "good");
-  };
-
-  const openPlantSheet = (potId: number) => {
-    setSelectedPotId(potId);
-    setPlantPotId(potId);
+    pushToast("Fresh grove ready", "4 starter seeds and 450 coins restored.");
   };
 
   const refreshKubBalances = useCallback(async (addr?: string) => {
@@ -679,7 +486,7 @@ export default function PixelGroveApp() {
 
   const handleConnectKub = async () => {
     try {
-      setChainBusyMsg(`Connecting to ${KUB_NET.name}...`);
+      setBusyMsg(`Connecting to ${KUB_NET.name}...`);
       const conn = await connectInjectedKubWallet();
       setKubProvider(conn.provider);
       setKubAddress(conn.address);
@@ -689,13 +496,13 @@ export default function PixelGroveApp() {
     } catch (e) {
       pushToast("Wallet Error", e instanceof Error ? e.message : "Connection rejected", "warn");
     } finally {
-      setChainBusyMsg("");
+      setBusyMsg("");
     }
   };
 
   const handleConnectKubWC = async () => {
     try {
-      setChainBusyMsg("Opening KUB Wallet QR (WalletConnect v2)...");
+      setBusyMsg("Opening KUB Wallet QR (WalletConnect v2)...");
       const conn = await connectWalletConnectKub();
       setKubProvider(conn.provider);
       setKubAddress(conn.address);
@@ -705,36 +512,30 @@ export default function PixelGroveApp() {
     } catch (e) {
       pushToast("WalletConnect Error", e instanceof Error ? e.message : "Rejected", "warn");
     } finally {
-      setChainBusyMsg("");
+      setBusyMsg("");
     }
   };
 
-  const handleConnectSolana = async () => {
+  const handleConnectSolana = async (walletName?: string) => {
     try {
-      setChainBusyMsg("Connecting Phantom / Solflare...");
-      const conn = await connectSolanaWallet();
+      setBusyMsg(`Connecting ${walletName ?? "Solana wallet"}...`);
+      const conn = await connectSolanaWallet(walletName);
       setSolanaAddress(conn.address);
       setSolanaBalance(conn.balanceSol);
       pushToast("Solana Connected", `${conn.walletName} (${conn.balanceSol} SOL)`, "chain");
     } catch (e) {
-      pushToast("Solana Wallet Error", e instanceof Error ? e.message : "Install Phantom", "warn");
+      pushToast("Solana Wallet Error", e instanceof Error ? e.message : "Connection rejected", "warn");
     } finally {
-      setChainBusyMsg("");
+      setBusyMsg("");
     }
   };
 
   const handleAddKubTx = (hash: string, label: string) => {
-    setState((prev) => ({
-      ...prev,
-      kubTxHistory: [{ hash, label, timestamp: Date.now() }, ...prev.kubTxHistory].slice(0, 20),
-    }));
+    setGrove((prev) => ({ ...prev, kubTxHistory: [{ hash, label, timestamp: Date.now() }, ...prev.kubTxHistory].slice(0, 20) }));
   };
 
   const handleAddSolanaTx = (sig: string, label: string) => {
-    setState((prev) => ({
-      ...prev,
-      solanaTxHistory: [{ sig, label, timestamp: Date.now() }, ...prev.solanaTxHistory].slice(0, 20),
-    }));
+    setGrove((prev) => ({ ...prev, solanaTxHistory: [{ sig, label, timestamp: Date.now() }, ...prev.solanaTxHistory].slice(0, 20) }));
   };
 
   const handleAddSeedFromChain = async (tokenId: number) => {
@@ -746,62 +547,39 @@ export default function PixelGroveApp() {
   };
 
   const handleUnlockNextPotViaUsdt = () => {
-    setState((prev) => {
-      const nextLocked = prev.pots.find((p) => !p.unlocked);
-      if (!nextLocked) return { ...prev, usdtSpentTotal: prev.usdtSpentTotal + 0.1 };
-      return {
-        ...prev,
-        usdtSpentTotal: prev.usdtSpentTotal + 0.1,
-        pots: prev.pots.map((p) =>
-          p.id === nextLocked.id ? { ...p, unlocked: true } : p
-        ),
-      };
-    });
+    const g = groveRef.current;
+    const nextLocked = g.pots.find((p) => !p.unlocked);
+    if (nextLocked) setGrove({ ...g, pots: g.pots.map((p) => (p.id === nextLocked.id ? { ...p, unlocked: true } : p)) });
     sfx.rareDiscovery();
   };
 
-  const handleSolanaSummoned = (sig: string) => {
-    const sunberry = makeStarterSeed("sol_sunberry", {
-      v: 6,
-      b: 6,
-      l: 7,
-      traits: ["glowing_fruit"],
-      generation: 1,
-      originChain: "Solana",
-      solanaPassportTx: sig,
-      cultivarName: "Solana Sunberry",
-    });
-    setState((prev) => ({
-      ...prev,
-      solanaUnlocked: true,
-      weather: "SolarFlare",
-      weatherUntil: Date.now() + 120_000,
-      seeds: addSeedToBag(prev.seeds, sunberry, 1),
-    }));
-    sfx.rareDiscovery();
-  };
-
-  const weatherCfg = WEATHER_CONFIG[state.weather];
-  const discoveredSpeciesIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of state.seeds) set.add(s.genome.speciesId);
-    for (const f of state.fruits) set.add(f.speciesId);
-    for (const d of Object.values(state.discoveries)) set.add(d.speciesId);
-    for (const p of state.pots) {
-      if (p.genome && p.mode === "ready") set.add(p.genome.speciesId);
-    }
-    return set;
-  }, [state.seeds, state.fruits, state.discoveries, state.pots]);
-
-  const totalBasketValue = useMemo(
-    () => state.fruits.reduce((acc, f) => acc + f.sellValue, 0),
-    [state.fruits]
-  );
-
-  const seedTotal = state.seeds.reduce((a, b) => a + b.count, 0);
-  const unlockedPots = state.pots.filter((p) => p.unlocked).length;
+  const registry = grove.registry;
+  const lines = Object.values(registry.lines);
+  const discovered = lines.filter((l) => !l.isBase);
+  const freePot = grove.pots.find((p) => p.unlocked && !p.plant);
+  const seedA = grove.seeds.find((s) => s.id === pickA)?.seed;
+  const seedB = grove.seeds.find((s) => s.id === pickB)?.seed;
+  const basketValue = grove.fruits.reduce((sum, f) => sum + (merchantPay(f) ?? 0), 0);
+  const overCap = grove.fruits.filter((f) => merchantPay(f) === null).length;
+  const starterLines = new Set(grove.seeds.filter((s) => s.seed.starter).map((s) => s.seed.line));
+  const unlockedPots = grove.pots.filter((p) => p.unlocked).length;
   const panelTab: PanelTabId = activeTab === "garden" ? "breed" : activeTab;
-  const plantPot = plantPotId !== null ? state.pots[plantPotId] : undefined;
+  const plantPot = plantPotId !== null ? grove.pots[plantPotId] : undefined;
+  const merchantCap = coins(DEFAULT_PARAMS.merchantCapCoins);
+
+  // What a pair will give, from the rules (known pairs are certain; a new pair draws).
+  const knownChild = seedA && seedB ? recipeLine(registry, seedA.line, seedB.line) : undefined;
+  const selfBred = pickA !== null && pickA === pickB && seedA !== undefined && isSeedConsumed(seedA);
+  const breedNote = !seedA || !seedB
+    ? null
+    : selfBred
+    ? "One bred seed cannot be both parents (a starter can)"
+    : knownChild
+    ? `Known pair: always ${lineName(registry, knownChild.id)}`
+    : seedA.line === seedB.line
+    ? `Same line: a fresh ${lineName(registry, seedA.line)} seed with new V/B/L`
+    : `New pair: ${DEFAULT_PARAMS.pDiscPermille / 10}% a brand-new line, else one parent's line`;
+  const canBreed = Boolean(seedA && seedB && !selfBred);
 
   return (
     <div className="min-h-dvh bg-parchment">
@@ -812,16 +590,14 @@ export default function PixelGroveApp() {
             <div className="flex items-center justify-between gap-2 px-3 py-2 sm:px-4">
               <h1 className="pixel-title text-[15px] font-bold tracking-wide sm:text-xl">Pixel Grove</h1>
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <div className="chip h-8 px-2 text-xs" title={weatherCfg.desc}>
-                  <WeatherIcon weather={state.weather} />
-                  <span className="hidden font-pixel text-[11px] sm:inline">{weatherCfg.label}</span>
-                  <span className="font-semibold tabular-nums text-ink-soft">
-                    {formatRemaining(state.weatherUntil - now)}
-                  </span>
+                <div className="chip h-8 px-2 text-xs" title={weatherEffect(grove)}>
+                  <WeatherIcon weather={grove.weather} />
+                  <span className="hidden font-pixel text-[11px] sm:inline">{WEATHER_LABEL[grove.weather]}</span>
+                  <span className="font-semibold tabular-nums text-ink-soft">{hydrated ? formatRemaining(grove.weatherUntil - now) : ""}</span>
                 </div>
                 <div className="chip h-8 px-2 text-[13px] font-bold tabular-nums" title="Grove Coins">
                   <PixelCoin />
-                  {state.coins.toLocaleString()}
+                  {coins(grove.coins)}
                 </div>
                 <div className="relative">
                   <button
@@ -843,14 +619,10 @@ export default function PixelGroveApp() {
                       />
                       <div className="panel absolute right-0 top-10 z-40 w-60 space-y-2 p-2.5">
                         <div className="panel-title px-1">Settings</div>
-                        <button
-                          type="button"
-                          onClick={() => setState((p) => ({ ...p, arcadeMode: !p.arcadeMode }))}
-                          className="btn btn-sm btn-soft w-full !justify-start"
-                        >
-                          <Zap className="h-3.5 w-3.5 text-harvest-dark" aria-hidden />
-                          {state.arcadeMode ? "Arcade speed (4–18s)" : "Real timers (5m–72h)"}
-                        </button>
+                        <p className="px-1 text-[11px] leading-4 text-ink-soft">
+                          Grow speed ×{speed}
+                          {speed === 1 ? " (real time). Add ?demo=60 to the page address for a fast demo." : ""}
+                        </p>
                         <button
                           type="button"
                           onClick={() => {
@@ -860,18 +632,10 @@ export default function PixelGroveApp() {
                           }}
                           className="btn btn-sm btn-soft w-full !justify-start"
                         >
-                          {muted ? (
-                            <VolumeX className="h-3.5 w-3.5" aria-hidden />
-                          ) : (
-                            <Volume2 className="h-3.5 w-3.5" aria-hidden />
-                          )}
+                          {muted ? <VolumeX className="h-3.5 w-3.5" aria-hidden /> : <Volume2 className="h-3.5 w-3.5" aria-hidden />}
                           Sound {muted ? "off" : "on"}
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleResetGame}
-                          className="btn btn-sm btn-coral w-full !justify-start"
-                        >
+                        <button type="button" onClick={handleResetGame} className="btn btn-sm btn-coral w-full !justify-start">
                           <RotateCcw className="h-3.5 w-3.5" aria-hidden />
                           Reset grove
                         </button>
@@ -889,50 +653,87 @@ export default function PixelGroveApp() {
               aria-label="Garden"
               className={`${activeTab === "garden" ? "flex" : "hidden"} flex-1 flex-col pb-[68px] lg:sticky lg:top-[51px] lg:col-span-7 lg:flex lg:self-start lg:pb-0`}
             >
-              <WindowScene weather={state.weather} />
+              <WindowScene weather={grove.weather} />
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-y-4 border-wood-dark bg-cream px-3 py-2 text-xs">
                 <span className="flex items-center gap-1.5 font-semibold">
-                  <WeatherIcon weather={state.weather} />
-                  {weatherCfg.desc}
+                  <WeatherIcon weather={grove.weather} />
+                  {weatherEffect(grove)}
                 </span>
                 <span className="flex items-center gap-2 text-ink-soft">
                   <span>
-                    Pots <b className="text-ink">{unlockedPots}/{state.pots.length}</b>
+                    Pots <b className="text-ink">{unlockedPots}/{grove.pots.length}</b>
                   </span>
                   <span>
-                    Species <b className="text-ink">{discoveredSpeciesIds.size}/{SPECIES.length}</b>
+                    Lines <b className="text-ink">{discovered.length}</b>
                   </span>
-                  {state.heaviestFruitKg > 0 && (
-                    <span className="flex items-center gap-0.5" title={state.heaviestFruitName}>
+                  {grove.heaviestG > 0 && (
+                    <span className="flex items-center gap-0.5" title={grove.heaviestName}>
                       <Trophy className="h-3.5 w-3.5 text-harvest-dark" aria-hidden />
-                      <b className="text-ink">{state.heaviestFruitKg.toFixed(2)}kg</b>
+                      <b className="text-ink">{coins(grove.heaviestG)} g</b>
                     </span>
                   )}
                 </span>
               </div>
-              {state.fruits.length > 0 && (
+              {busyMsg && (
+                <div role="status" className="flex items-center gap-2 border-b-4 border-wood-dark bg-[#eaf6fc] px-3 py-2 text-xs font-semibold text-[#173f55]">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+                  <span>{busyMsg}</span>
+                </div>
+              )}
+              {grove.fruits.length > 0 && (
                 <div className="flex items-center justify-between gap-2 border-b-4 border-wood-dark bg-[#fdf0c4] px-3 py-2 text-xs">
                   <span className="flex items-center gap-1.5">
                     <ShoppingBasket className="h-4 w-4 text-harvest-dark" aria-hidden />
                     <span>
-                      <b>{state.fruits.length}</b> fruit ready to sell · ~
-                      <b className="tabular-nums">{totalBasketValue.toLocaleString()}</b> coins
+                      <b>{grove.fruits.length}</b> fruit in the basket ·{" "}
+                      <b className="tabular-nums">{coins(basketValue)}</b> coins to the merchant
+                      {overCap > 0 && ` · ${overCap} over the cap`}
                     </span>
                   </span>
-                  <button type="button" onClick={handleSellAllFruits} className="btn btn-sm">
+                  <button type="button" onClick={handleSellAll} disabled={basketValue === 0} className="btn btn-sm">
                     Sell all
                   </button>
                 </div>
               )}
+              {lastHarvest && (
+                <div className="panel m-3 space-y-1.5 p-3">
+                  <PanelHeading
+                    icon={<ShoppingBasket className="h-4 w-4" aria-hidden />}
+                    title="Last harvest"
+                    aside={
+                      <span className="text-[11px] text-ink-soft">
+                        {coins(lastHarvest.fruits.reduce((sum, f) => sum + f.price, 0))} coins
+                        {lastHarvest.seedReturned && " · +1 seed returned"}
+                      </span>
+                    }
+                  />
+                  <div className="space-y-1.5">
+                    {lastHarvest.fruits.map((f) => (
+                      <FruitRow
+                        key={f.id}
+                        fruit={f}
+                        registry={registry}
+                      >
+                        <span className="flex items-center gap-1 text-xs font-bold tabular-nums">
+                          <PixelCoin size={11} />
+                          {coins(f.price)}
+                        </span>
+                      </FruitRow>
+                    ))}
+                  </div>
+                </div>
+              )}
               <PotShelves
-                pots={state.pots}
+                pots={grove.pots}
+                registry={registry}
                 now={now}
-                coins={state.coins}
+                coins={grove.coins}
                 selectedPotId={plantPotId ?? -1}
-                onPlant={openPlantSheet}
-                onHarvest={handleHarvestOrSalvage}
+                onPlant={(potId) => setPlantPotId(potId)}
+                onHarvest={handleHarvest}
                 onUnlock={handleUnlockPot}
-                onFastGrow={handleFastGrow}
+                onFastGrow={(potId) => setGrove(fastGrow(groveRef.current, potId, Date.now()))}
+                onClear={(potId) => setGrove(clearPot(groveRef.current, potId))}
               />
             </section>
 
@@ -965,9 +766,9 @@ export default function PixelGroveApp() {
                       >
                         <Icon className="h-5 w-5" strokeWidth={2.25} aria-hidden />
                         {tab.label}
-                        {tab.id === "bag" && seedTotal > 0 && (
+                        {tab.id === "bag" && grove.seeds.length > 0 && (
                           <span className="absolute right-1 top-1 rounded-[3px] bg-cream px-1 font-sans text-[9px] font-bold leading-[13px] text-ink">
-                            {seedTotal}
+                            {grove.seeds.length}
                           </span>
                         )}
                         {tab.id === "wallet" && kubAddress && (
@@ -986,53 +787,42 @@ export default function PixelGroveApp() {
                 aria-label={TABS.find((t) => t.id === panelTab)?.label}
                 className={`${activeTab === "garden" ? "hidden" : "block"} flex-1 space-y-3 bg-parchment p-3 pb-24 lg:block lg:pb-4`}
               >
-                {/* BREED: splice lab */}
+                {/* BREED */}
                 {panelTab === "breed" && (
                   <>
                     <div className="panel p-3">
-                      <PanelHeading
-                        icon={<FlaskConical className="h-4 w-4" aria-hidden />}
-                        title="Splice Lab"
-                        aside={
-                          <span className="chip px-1.5 py-0.5 text-[11px] font-semibold">
-                            {targetPotId >= 0 ? `Into pot #${targetPotId + 1}` : "No empty pot"}
-                          </span>
-                        }
-                      />
+                      <PanelHeading icon={<FlaskConical className="h-4 w-4" aria-hidden />} title="Breeding" />
                       <p className="text-xs text-ink-soft">
-                        Put 2 seeds in one pot. Known recipes evolve to a higher tier; other pairs
-                        boost V/B/L genes and may roll a rare trait.
+                        Cross two seeds. A known pair always gives its line; a new pair may discover a line you get
+                        to name. Starter seeds stay, bred seeds are used up.
                       </p>
 
                       <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
                         {[
-                          { label: "Seed A", stack: seedStackA, clear: () => setSpliceKeyA("") },
-                          { label: "Seed B", stack: seedStackB, clear: () => setSpliceKeyB("") },
+                          { label: "Seed A", seed: seedA, clear: () => setPickA(null) },
+                          { label: "Seed B", seed: seedB, clear: () => setPickB(null) },
                         ].map((slot, i) => (
                           <React.Fragment key={slot.label}>
                             {i === 1 && (
                               <span className="font-pixel text-lg text-wood" aria-hidden>
-                                +
+                                ×
                               </span>
                             )}
                             <button
                               type="button"
                               onClick={slot.clear}
-                              disabled={!slot.stack}
-                              title={slot.stack ? "Tap to clear" : undefined}
+                              disabled={!slot.seed}
+                              title={slot.seed ? "Tap to clear" : undefined}
                               className={`tile flex min-h-[84px] flex-col items-center justify-center gap-1 p-2 text-center ${
-                                slot.stack ? "!border-leaf bg-lime-50" : "border-dashed"
+                                slot.seed ? "!border-leaf bg-lime-50" : "border-dashed"
                               }`}
                             >
-                              {slot.stack ? (
+                              {slot.seed ? (
                                 <>
-                                  <PixelSeedIcon genome={slot.stack.genome} size={34} />
-                                  <span className="line-clamp-1 text-xs font-bold">
-                                    {slot.stack.genome.cultivarName ??
-                                      SPECIES_MAP[slot.stack.genome.speciesId]?.name}
-                                  </span>
+                                  <PixelSeedIcon art={plantArt(slot.seed, registry.lines[slot.seed.line])} size={34} />
+                                  <span className="line-clamp-1 text-xs font-bold">{lineName(registry, slot.seed.line)}</span>
                                   <span className="text-[10px] tabular-nums text-ink-soft">
-                                    V{slot.stack.genome.v} B{slot.stack.genome.b} L{slot.stack.genome.l}
+                                    V{slot.seed.genes.V} B{slot.seed.genes.B} L{slot.seed.genes.L}
                                   </span>
                                 </>
                               ) : (
@@ -1046,51 +836,23 @@ export default function PixelGroveApp() {
                         ))}
                       </div>
 
-                      {splicePreview && (
-                        <div className="tile mt-3 space-y-1 p-2.5 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-ink-soft">Outcome</span>
-                            {splicePreview.matched ? (
-                              <span className="font-bold text-amber-800">
-                                {splicePreview.alreadyKnown
-                                  ? `${SPECIES_MAP[splicePreview.matched]?.name} (${splicePreview.targetTier})`
-                                  : `Undiscovered ${splicePreview.targetTier} hybrid!`}
-                              </span>
-                            ) : (
-                              <span className="font-semibold text-[#2b78b0]">Gene boost + trait roll</span>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between text-[11px] text-ink-soft">
-                            <span>
-                              Success <b className="text-ink">{splicePreview.successPct}%</b>
-                            </span>
-                            <span className="flex items-center gap-1">
-                              Fee <PixelCoin size={11} />
-                              <b className="text-ink">{splicePreview.fee}</b>
-                            </span>
-                          </div>
+                      {breedNote && (
+                        <div className="tile mt-3 p-2.5 text-xs">
+                          <span className="text-ink-soft">Outcome </span>
+                          <span className="font-bold text-amber-800">{breedNote}</span>
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={handleSplice}
-                        disabled={!splicePreview || targetPotId < 0 || state.coins < (splicePreview?.fee ?? 0)}
-                        className="btn mt-3 w-full !min-h-10"
-                      >
-                        {!splicePreview
-                          ? "Pick 2 seeds to splice"
-                          : targetPotId < 0
-                          ? "No empty pot — harvest first"
-                          : state.coins < splicePreview.fee
-                          ? `Need ${splicePreview.fee} coins`
-                          : `Splice into pot #${targetPotId + 1} · ${splicePreview.fee} coins`}
+                      <button type="button" onClick={handleBreed} disabled={!canBreed} className="btn mt-3 w-full !min-h-10">
+                        {!canBreed
+                          ? "Pick 2 seeds to breed"
+                          : `Breed ${lineName(registry, seedA!.line)} × ${lineName(registry, seedB!.line)}`}
                       </button>
                     </div>
 
                     <div className="tile bg-[#fdf0c4] px-3 py-2 text-[11px]">
-                      <b>Starter recipes:</b> Sun Sprout + Ember Fig → <em>Sun Peach</em> · Moon Pea + Dew
-                      Berry → <em>Lunar Grape</em> · Dew Berry + Frost Mint → <em>Mist Cherry</em>
+                      <b>Tip:</b> every pair of the 8 base lines is a new recipe the first time. A deeper line takes
+                      1.8× longer to grow.
                     </div>
 
                     <div className="panel p-3">
@@ -1098,37 +860,43 @@ export default function PixelGroveApp() {
                         title="Your seeds"
                         aside={<span className="text-[11px] text-ink-soft">Tap to fill A, then B</span>}
                       />
-                      <div className="space-y-1.5">
-                        {state.seeds.map((stack) => {
-                          const isA = spliceKeyA === stack.key;
-                          const isB = spliceKeyB === stack.key;
-                          return (
-                            <button
-                              key={stack.key}
-                              type="button"
-                              onClick={() => {
-                                if (!spliceKeyA) setSpliceKeyA(stack.key);
-                                else if (!spliceKeyB) setSpliceKeyB(stack.key);
-                                else {
-                                  setSpliceKeyA(stack.key);
-                                  setSpliceKeyB("");
-                                }
-                              }}
-                              aria-pressed={isA || isB}
-                              className={`tile flex w-full items-center gap-2.5 p-2 text-left transition hover:border-leaf ${
-                                isA || isB ? "!border-leaf bg-lime-50" : ""
-                              }`}
-                            >
-                              <SeedSummary stack={stack} />
-                              {(isA || isB) && (
-                                <span className="rounded-[3px] bg-forest px-1.5 font-pixel text-[10px] leading-4 text-white">
-                                  {isA && isB ? "A+B" : isA ? "A" : "B"}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {grove.seeds.length === 0 ? (
+                        <div className="tile border-dashed p-4 text-center text-xs text-ink-soft">
+                          No seeds in the bag.
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {grove.seeds.map((owned) => {
+                            const isA = pickA === owned.id;
+                            const isB = pickB === owned.id;
+                            return (
+                              <button
+                                key={owned.id}
+                                type="button"
+                                onClick={() => {
+                                  if (pickA === null || pickB !== null) {
+                                    setPickA(owned.id);
+                                    setPickB(null);
+                                  } else {
+                                    setPickB(owned.id);
+                                  }
+                                }}
+                                aria-pressed={isA || isB}
+                                className={`tile flex w-full items-center gap-2.5 p-2 text-left transition hover:border-leaf ${
+                                  isA || isB ? "!border-leaf bg-lime-50" : ""
+                                }`}
+                              >
+                                <SeedSummary seed={owned.seed} registry={registry} />
+                                {(isA || isB) && (
+                                  <span className="rounded-[3px] bg-forest px-1.5 font-pixel text-[10px] leading-4 text-white">
+                                    {isA && isB ? "A+B" : isA ? "A" : "B"}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </>
                 )}
@@ -1139,112 +907,78 @@ export default function PixelGroveApp() {
                     <div className="panel p-3">
                       <PanelHeading
                         icon={<Backpack className="h-4 w-4" aria-hidden />}
-                        title={`Seeds (${seedTotal})`}
+                        title={`Seeds (${grove.seeds.length})`}
                       />
-                      {state.seeds.length === 0 ? (
-                        <div className="tile border-dashed p-4 text-center text-xs text-ink-soft">
-                          Your seed bag is empty — buy starters in the Shop.
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {state.seeds.map((stack) => {
-                            const sp = SPECIES_MAP[stack.genome.speciesId];
-                            if (!sp) return null;
-                            const heritage = isHeritageEligible(stack.genome);
-                            return (
-                              <div key={stack.key} className="tile flex items-center gap-2.5 p-2">
-                                <SeedSummary stack={stack} />
-                                <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
-                                  <button
-                                    type="button"
-                                    onClick={() => handlePlantSingle(stack.key)}
-                                    disabled={targetPotId < 0}
-                                    className="btn btn-sm btn-forest"
-                                  >
-                                    Plant
-                                  </button>
-                                  {sp.tier === "Common" && stack.count > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSellSurplusSeed(stack.key)}
-                                      className="btn btn-sm btn-soft"
-                                    >
-                                      Sell
-                                    </button>
-                                  )}
-                                  {heritage.eligible && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setActiveTab("wallet")}
-                                      className="btn btn-sm btn-gold"
-                                      title="Mint as a Heritage Seed NFT"
-                                    >
-                                      Mint
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                      <div className="space-y-1.5">
+                        {grove.seeds.map((owned) => (
+                          <div key={owned.id} className="tile flex items-center gap-2.5 p-2">
+                            <SeedSummary seed={owned.seed} registry={registry} />
+                            <button
+                              type="button"
+                              onClick={() => freePot && handlePlant(owned.id, freePot.id)}
+                              disabled={!freePot}
+                              title={freePot ? `Plant in pot #${freePot.id + 1}` : "No empty pot: harvest or unlock one"}
+                              className="btn btn-sm btn-forest shrink-0"
+                            >
+                              Plant
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
                     <div className="panel p-3">
                       <PanelHeading
                         icon={<ShoppingBasket className="h-4 w-4" aria-hidden />}
-                        title={`Fruit basket (${state.fruits.length})`}
+                        title={`Fruit basket (${grove.fruits.length})`}
                         aside={
-                          state.fruits.length > 0 && (
-                            <button type="button" onClick={handleSellAllFruits} className="btn btn-sm">
-                              Sell all · {totalBasketValue.toLocaleString()}
+                          grove.fruits.length > 0 && (
+                            <button type="button" onClick={handleSellAll} disabled={basketValue === 0} className="btn btn-sm">
+                              Sell all · {coins(basketValue)}
                             </button>
                           )
                         }
                       />
-                      {state.fruits.length === 0 ? (
+                      {grove.fruits.length === 0 ? (
                         <div className="tile border-dashed p-4 text-center text-xs text-ink-soft">
-                          Harvest a grown tree to fill your basket.
+                          Harvest a ready plant to fill your basket.
                         </div>
                       ) : (
-                        <div className="space-y-1.5">
-                          {state.fruits.slice(0, 15).map((f) => {
-                            const sp = SPECIES_MAP[f.speciesId];
-                            const qCfg = QUALITY_CONFIG[f.quality];
-                            const mCfg = MUTATION_CONFIG[f.mutation];
-                            return (
-                              <div key={f.id} className="tile flex items-center gap-2.5 p-2">
-                                <PixelFruitIcon
-                                  speciesId={f.speciesId}
-                                  fruitColor={f.fruitColor}
-                                  leafColor={f.leafColor}
-                                  mutation={f.mutation}
-                                  size={30}
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5 text-[13px] font-bold">
-                                    <span className="truncate">{f.cultivarName ?? sp?.name}</span>
-                                    {f.mutation !== "None" && (
-                                      <span className="text-[10px] font-semibold text-violet-700">
-                                        {mCfg.emoji} {mCfg.label}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[11px] text-ink-soft">
-                                    <span className="font-semibold" style={{ color: qCfg.color }}>
-                                      {"★".repeat(f.quality)} {qCfg.label}
-                                    </span>{" "}
-                                    · {f.weightKg.toFixed(2)} kg
-                                  </div>
-                                </div>
-                                <span className="flex items-center gap-1 text-xs font-bold tabular-nums">
-                                  <PixelCoin size={11} />
-                                  {f.sellValue}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        <>
+                          <div className="space-y-1.5">
+                            {grove.fruits.slice(0, 15).map((f) => {
+                              const pay = merchantPay(f);
+                              return (
+                                <FruitRow key={f.id} fruit={f} registry={registry}>
+                                  {pay !== null ? (
+                                    <span className="flex items-center gap-1 text-xs font-bold tabular-nums">
+                                      <PixelCoin size={11} />
+                                      {coins(pay)}
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTrophy(f.id)}
+                                      className="btn btn-sm btn-gold shrink-0"
+                                      title={`Over the merchant cap of ${merchantCap}. The Codex buys one fruit per line.`}
+                                    >
+                                      Trophy
+                                    </button>
+                                  )}
+                                </FruitRow>
+                              );
+                            })}
+                          </div>
+                          {overCap > 0 && (
+                            <p className="mt-2 text-[11px] text-ink-soft">
+                              {overCap} fruit worth more than the merchant cap of {merchantCap}. The Codex pays a flat{" "}
+                              {coins(DEFAULT_PARAMS.codexTrophyCoins)} coins for one fruit per line.
+                            </p>
+                          )}
+                          {grove.fruits.length > 15 && (
+                            <p className="mt-2 text-[11px] text-ink-soft">Showing the 15 newest of {grove.fruits.length}.</p>
+                          )}
+                        </>
                       )}
                     </div>
                   </>
@@ -1254,30 +988,42 @@ export default function PixelGroveApp() {
                 {panelTab === "shop" && (
                   <>
                     <div className="panel p-3">
-                      <PanelHeading icon={<Store className="h-4 w-4" aria-hidden />} title="Seed stall" />
+                      <PanelHeading
+                        icon={<Store className="h-4 w-4" aria-hidden />}
+                        title="Seed stall"
+                        aside={<span className="text-[11px] text-ink-soft">A starter is never used up</span>}
+                      />
                       <div className="grid grid-cols-2 gap-2">
-                        {SPECIES.filter((s) => s.shopPrice).map((sp) => (
-                          <button
-                            key={sp.id}
-                            type="button"
-                            onClick={() => handleBuyCommonSeed(sp.id)}
-                            className="tile flex flex-col items-center gap-1 p-2.5 text-center transition hover:border-leaf"
-                          >
-                            <PixelSeedIcon genome={makeStarterSeed(sp.id)} size={36} />
-                            <span className="text-xs font-bold">{sp.name}</span>
-                            <span className="text-[10px] text-ink-soft">
-                              {sp.element} · RP {sp.rp}
-                            </span>
-                            <span
-                              className={`chip mt-0.5 px-1.5 py-0.5 text-xs font-bold tabular-nums ${
-                                state.coins < (sp.shopPrice ?? 0) ? "opacity-60" : ""
-                              }`}
+                        {BASE_LINES.map((line) => {
+                          const price = seedPrice(line.id) ?? 0;
+                          const owned = starterLines.has(line.id);
+                          return (
+                            <button
+                              key={line.id}
+                              type="button"
+                              onClick={() => handleBuyStarter(line.id)}
+                              disabled={owned || grove.coins < price}
+                              title={owned ? "Already in your bag" : grove.coins < price ? `Need ${price} coins` : undefined}
+                              className="tile flex flex-col items-center gap-1 p-2.5 text-center transition hover:border-leaf disabled:opacity-60"
                             >
-                              <PixelCoin size={11} />
-                              {sp.shopPrice}
-                            </span>
-                          </button>
-                        ))}
+                              <PixelSeedIcon art={lineArt(line)} size={36} />
+                              <span className="text-xs font-bold">{line.name}</span>
+                              <span className="text-[10px] text-ink-soft">
+                                {line.signatureTraits.map((t) => TRAIT_MAP[t]?.name).join(", ")}
+                              </span>
+                              <span className="chip mt-0.5 px-1.5 py-0.5 text-xs font-bold tabular-nums">
+                                {owned ? (
+                                  "Owned"
+                                ) : (
+                                  <>
+                                    <PixelCoin size={11} />
+                                    {price}
+                                  </>
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1285,18 +1031,12 @@ export default function PixelGroveApp() {
                       kubProvider={kubProvider}
                       kubAddress={kubAddress}
                       balances={kubBalances}
-                      busyMsg={chainBusyMsg}
-                      setBusyMsg={setChainBusyMsg}
+                      busyMsg={busyMsg}
+                      setBusyMsg={setBusyMsg}
                       onConnectKub={handleConnectKub}
                       onRefreshBalances={() => refreshKubBalances()}
                       onAddKubTx={handleAddKubTx}
-                      onUsdtStarlit={() => {
-                        handleTriggerWeather("Meteor");
-                        setState((prev) => ({
-                          ...prev,
-                          usdtSpentTotal: prev.usdtSpentTotal + 0.05,
-                        }));
-                      }}
+                      onUsdtStarlit={() => handleWeather("Meteor")}
                       onUsdtUnlockPot={handleUnlockNextPotViaUsdt}
                       onAddSeedFromChain={handleAddSeedFromChain}
                       pushToast={pushToast}
@@ -1305,14 +1045,9 @@ export default function PixelGroveApp() {
                     <div className="panel p-3">
                       <PanelHeading title="Weather demo" />
                       <div className="grid grid-cols-3 gap-1.5">
-                        {(["Rain", "Snow", "Meteor"] as WeatherType[]).map((w) => (
-                          <button
-                            key={w}
-                            type="button"
-                            onClick={() => handleTriggerWeather(w)}
-                            className="btn btn-sm btn-sky"
-                          >
-                            {WEATHER_CONFIG[w].label.split(" ")[0]}
+                        {(["Rain", "Snow", "Golden", "Meteor", "Rainbow"] as Weather[]).map((w) => (
+                          <button key={w} type="button" onClick={() => handleWeather(w)} className="btn btn-sm btn-sky">
+                            {WEATHER_LABEL[w].split(" ")[0]}
                           </button>
                         ))}
                       </div>
@@ -1320,17 +1055,17 @@ export default function PixelGroveApp() {
                   </>
                 )}
 
-                {/* ALMANAC */}
+                {/* ALMANAC: the Codex of lines */}
                 {panelTab === "almanac" && (
                   <>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                       {[
-                        { label: "Species", value: `${discoveredSpeciesIds.size}/${SPECIES.length}` },
-                        { label: "Recipes", value: `${state.discoveredRecipes.length}/${RECIPES.length}` },
-                        { label: "Cultivars", value: `${Object.keys(state.discoveries).length}` },
+                        { label: "Lines found", value: String(discovered.length) },
+                        { label: "Breeds", value: String(grove.totalBreeds) },
+                        { label: "Harvests", value: String(grove.totalHarvests) },
                         {
                           label: "Heaviest",
-                          value: state.heaviestFruitKg > 0 ? `${state.heaviestFruitKg.toFixed(2)}kg` : "—",
+                          value: grove.heaviestG > 0 ? `${coins(grove.heaviestG)}g` : "—",
                         },
                       ].map((s) => (
                         <div key={s.label} className="panel px-2 py-2 text-center">
@@ -1341,21 +1076,40 @@ export default function PixelGroveApp() {
                     </div>
 
                     <div className="panel p-3">
-                      <PanelHeading icon={<BookOpen className="h-4 w-4" aria-hidden />} title="Species index" />
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {SPECIES.map((sp) => {
-                          const seen = discoveredSpeciesIds.has(sp.id);
+                      <PanelHeading
+                        icon={<BookOpen className="h-4 w-4" aria-hidden />}
+                        title="Codex: lines"
+                        aside={
+                          <span className="text-[11px] text-ink-soft">
+                            {lines.length - discovered.length} base · {discovered.length} discovered
+                          </span>
+                        }
+                      />
+                      <div className="space-y-1.5">
+                        {[...discovered, ...lines.filter((l) => l.isBase)].map((line) => {
+                          const looks = expressLine(line)
+                            .map((lk, i) => lookName(i, lk))
+                            .join(" · ");
                           return (
                             <div
-                              key={sp.id}
-                              className={`tile flex items-center gap-2 p-1.5 ${seen ? "" : "opacity-50 grayscale"}`}
+                              key={line.id}
+                              className={`tile flex items-center gap-2.5 p-2 ${line.isBase ? "" : "!border-gold/70 bg-[#fdf6d8]"}`}
                             >
-                              <PixelSeedIcon genome={makeStarterSeed(sp.id)} size={28} />
+                              <PixelSeedIcon art={lineArt(line)} size={34} />
                               <div className="min-w-0">
-                                <div className="truncate text-[11px] font-bold">{seen ? sp.name : "???"}</div>
-                                <div className="flex items-center gap-1">
-                                  <TierBadge tier={sp.tier} />
-                                  <span className="text-[9px] text-ink-soft">RP {sp.rp}</span>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold">
+                                  <span className="truncate">{lineName(registry, line.id)}</span>
+                                  {!line.isBase && (
+                                    <span className="rounded-[3px] border border-gold bg-gold/30 px-1 font-pixel text-[9px] leading-[13px] text-amber-900">
+                                      Gen {line.depth}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-ink-soft">
+                                  {line.isBase
+                                    ? "Base line"
+                                    : `${lineName(registry, line.parents![0])} × ${lineName(registry, line.parents![1])}`}{" "}
+                                  · {looks}
                                 </div>
                               </div>
                             </div>
@@ -1363,105 +1117,26 @@ export default function PixelGroveApp() {
                         })}
                       </div>
                     </div>
-
-                    <div className="panel p-3">
-                      <PanelHeading
-                        icon={<Sparkles className="h-4 w-4" aria-hidden />}
-                        title="Named cultivars"
-                      />
-                      {Object.values(state.discoveries).length === 0 ? (
-                        <div className="tile border-dashed p-3 text-center text-xs text-ink-soft">
-                          Harvest a new hybrid or trait to name it with AI.
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {Object.values(state.discoveries).map((d) => (
-                            <div
-                              key={d.key}
-                              className="tile flex items-center justify-between gap-2 !border-gold/70 bg-[#fdf6d8] px-3 py-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate font-bold">{d.cultivarName}</div>
-                                <div className="text-[10px] text-ink-soft">
-                                  {SPECIES_MAP[d.speciesId]?.name}
-                                  {d.traitId ? ` · ${TRAIT_MAP[d.traitId]?.name}` : ""}
-                                </div>
-                              </div>
-                              <span className="shrink-0 rounded-[3px] border border-gold bg-gold/30 px-1 font-pixel text-[9px] leading-[13px] text-amber-900">
-                                First finder
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="panel p-3">
-                      <PanelHeading title="Recipes found" />
-                      {state.discoveredRecipes.length === 0 ? (
-                        <p className="text-xs text-ink-soft">
-                          Try splicing Sun Sprout + Ember Fig to log your first recipe!
-                        </p>
-                      ) : (
-                        <div className="space-y-1 text-[11px]">
-                          {state.discoveredRecipes.map((rk) => {
-                            const [pair, res] = rk.split("=");
-                            const [a, b] = pair.split("+");
-                            return (
-                              <div key={rk} className="tile px-2.5 py-1.5">
-                                {SPECIES_MAP[a]?.name} + {SPECIES_MAP[b]?.name} →{" "}
-                                <strong className="text-forest">{SPECIES_MAP[res]?.name}</strong>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
                   </>
                 )}
 
-                {/* WALLET: KUB, Durian Entropy, Solana */}
+                {/* WALLET: KUB and Solana */}
                 {panelTab === "wallet" && (
                   <ChainHubPanel
-                    state={state}
-                    kubProvider={kubProvider}
+                    state={{ kubTxHistory: grove.kubTxHistory, solanaTxHistory: grove.solanaTxHistory }}
                     kubAddress={kubAddress}
                     kubWalletName={kubWalletName}
                     balances={kubBalances}
                     solanaAddress={solanaAddress}
                     solanaBalance={solanaBalance}
-                    busyMsg={chainBusyMsg}
-                    setBusyMsg={setChainBusyMsg}
+                    busyMsg={busyMsg}
                     onConnectKub={handleConnectKub}
                     onConnectKubWC={handleConnectKubWC}
                     onConnectSolana={handleConnectSolana}
                     onRefreshBalances={() => refreshKubBalances()}
-                    onClaimedGrove={(hash) => {
-                      handleAddKubTx(hash, "Claim GROVE Harvest Coins");
-                      setState((prev) => ({ ...prev, unclaimedOnChainCoins: 0 }));
-                    }}
-                    onMintedSeed={(seedKey, tokenId, hash) => {
-                      handleAddKubTx(hash, `Mint Heritage Seed NFT #${tokenId}`);
-                      setState((prev) => ({
-                        ...prev,
-                        seeds: prev.seeds.map((s) =>
-                          s.key === seedKey
-                            ? {
-                                ...s,
-                                key: `H:${tokenId}`,
-                                genome: {
-                                  ...s.genome,
-                                  heritageTokenId: tokenId,
-                                  heritageTxHash: hash,
-                                },
-                              }
-                            : s
-                        ),
-                      }));
-                    }}
-                    onAddSeedFromChain={handleAddSeedFromChain}
-                    onSolanaSummoned={handleSolanaSummoned}
-                    onAddKubTx={handleAddKubTx}
+                    // Old-format heritage minting is gone; the panel keeps the prop optional.
+                    onMintedSeed={() => {}}
+                    onSummonPassWeather={() => handleWeather("Rainbow")}
                     onAddSolanaTx={handleAddSolanaTx}
                     pushToast={pushToast}
                     chain={groveChain}
@@ -1501,7 +1176,7 @@ export default function PixelGroveApp() {
       </div>
 
       {/* Plant sheet */}
-      {plantPot && plantPot.unlocked && plantPot.mode === "empty" && (
+      {plantPot && plantPot.unlocked && !plantPot.plant && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-ink/45 sm:items-center sm:p-4"
           onClick={() => setPlantPotId(null)}
@@ -1527,99 +1202,65 @@ export default function PixelGroveApp() {
               </button>
             </div>
             <p className="mb-3 text-xs text-ink-soft">
-              Plant one seed to grow its fruit, or splice two seeds for a hybrid.
+              A starter stays in the bag and regrows forever. A bred seed becomes the plant and is used up with it.
             </p>
-            {state.seeds.length === 0 ? (
-              <div className="tile border-dashed p-4 text-center text-xs text-ink-soft">
-                No seeds left.{" "}
+            <div className="space-y-1.5">
+              {grove.seeds.map((owned) => (
                 <button
+                  key={owned.id}
                   type="button"
-                  className="font-bold text-forest underline"
-                  onClick={() => {
-                    setPlantPotId(null);
-                    setActiveTab("shop");
-                  }}
+                  onClick={() => handlePlant(owned.id, plantPot.id)}
+                  className="tile flex w-full items-center gap-2.5 p-2 text-left transition hover:border-leaf"
                 >
-                  Visit the shop
+                  <SeedSummary seed={owned.seed} registry={registry} />
+                  <span className="btn btn-sm btn-forest pointer-events-none shrink-0">Plant</span>
                 </button>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {state.seeds.map((stack) => (
-                  <button
-                    key={stack.key}
-                    type="button"
-                    onClick={() => {
-                      handlePlantSingle(stack.key);
-                      setPlantPotId(null);
-                    }}
-                    className="tile flex w-full items-center gap-2.5 p-2 text-left transition hover:border-leaf"
-                  >
-                    <SeedSummary stack={stack} />
-                    <span className="btn btn-sm btn-forest pointer-events-none">Plant</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setPlantPotId(null);
-                setActiveTab("breed");
-              }}
-              className="btn btn-soft mt-3 w-full"
-            >
-              <FlaskConical className="h-4 w-4" aria-hidden />
-              Splice 2 seeds here instead
-            </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* AI cultivar naming */}
-      {pendingNaming && (
+      {/* Name a new line: 3 suggestions or your own name */}
+      {naming && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4">
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="naming-title"
+            aria-describedby="naming-desc"
             className="panel w-full max-w-md p-5"
           >
             <div className="flex items-center gap-3">
-              <PixelSeedIcon genome={pendingNaming.genome} size={52} />
+              <PixelSeedIcon art={lineArt(registry.lines[naming.lineId])} size={52} />
               <div>
                 <span className="rounded-[3px] border border-gold bg-gold/30 px-1.5 font-pixel text-[10px] leading-4 text-amber-900">
                   First discovery!
                 </span>
                 <h2 id="naming-title" className="mt-1 text-base font-extrabold">
-                  Name your new cultivar
+                  Name your new line
                 </h2>
-                <p className="text-xs text-ink-soft">
-                  {SPECIES_MAP[pendingNaming.speciesId]?.name}
-                  {pendingNaming.traitId ? ` · ${TRAIT_MAP[pendingNaming.traitId]?.name} trait` : ""}
+                <p id="naming-desc" className="text-xs text-ink-soft">
+                  {expressLine(registry.lines[naming.lineId])
+                    .map((lk, i) => lookName(i, lk))
+                    .join(" · ")}
                 </p>
               </div>
             </div>
 
             <div className="mt-4 space-y-2">
-              <div className="text-[11px] font-semibold text-ink-soft">
-                {pendingNaming.loading
-                  ? "Asking AI for 3 botanical names…"
-                  : `Suggestions (${pendingNaming.source === "ai" ? "AI" : "botanical engine"})`}
-              </div>
-              {pendingNaming.loading
-                ? [0, 1, 2].map((i) => <div key={i} className="tile h-10 animate-pulse bg-parchment" />)
-                : pendingNaming.suggestions.map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      onClick={() => handleConfirmCultivarName(name)}
-                      className="btn btn-soft w-full !justify-between !text-sm"
-                    >
-                      <span>{name}</span>
-                      <span className="text-xs text-forest">Choose →</span>
-                    </button>
-                  ))}
+              <div className="text-[11px] font-semibold text-ink-soft">Suggestions</div>
+              {naming.suggestions.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => confirmName(name)}
+                  className="btn btn-soft w-full !justify-between !text-sm"
+                >
+                  <span>{name}</span>
+                  <span className="text-xs text-forest">Choose →</span>
+                </button>
+              ))}
             </div>
 
             <div className="mt-4 flex gap-2">
@@ -1627,16 +1268,18 @@ export default function PixelGroveApp() {
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (customName.trim() || naming.suggestions[0])) confirmName(customName);
+                }}
                 placeholder="Or type your own name…"
-                maxLength={36}
-                aria-label="Custom cultivar name"
+                maxLength={MAX_LINE_NAME}
+                aria-label="Your own name for the line"
                 className="field min-w-0 flex-1"
               />
               <button
                 type="button"
-                onClick={() =>
-                  handleConfirmCultivarName(customName || pendingNaming.suggestions[0] || "Grove Relic")
-                }
+                onClick={() => confirmName(customName)}
+                disabled={!customName.trim() && !naming.suggestions[0]}
                 className="btn"
               >
                 Save

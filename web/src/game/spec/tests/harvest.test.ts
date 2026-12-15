@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_PARAMS,
+  D,
   SPEC_V1_TIER_PRICES,
   MUTATIONS,
   TIERS,
@@ -11,7 +12,9 @@ import {
   harvestCycles,
   fruitMutationChancePpm,
   harvestsLeft,
+  logNormalFp,
   mutationChancePpm,
+  salt,
   type Seed,
 } from "../index.ts";
 import { rollQuality, rollTier } from "../harvest.ts";
@@ -209,6 +212,20 @@ test("harvests left: starting seeds unlimited; every bred plant = cycles - harve
   assert.equal(harvestsLeft({ ...z, chain }), 1);
   assert.equal(harvestsLeft({ ...fallback, chain }), 0);
   assert.equal(harvestsLeft({ ...z, chain: { ...chain, harvestsUsed: 5 } }), 0);
+});
+
+test("golden weight vectors, the same numbers the chain port is checked against (weight must stay bit-exact)", () => {
+  // Shared file: pixel-grove-weight-vectors-2026-12-15.json. Three reveals, one per fruit slot.
+  const r = [
+    0xb537ca04d590e802608066dd062347a9b30feee86d84f1041b7d2c50a2aadb03n,
+    0x81f6085baed57dd6a7dba99461e9c9edb5bcaed50b9d92f89d9da7a5585b5ee7n,
+    0xb5f9625aa3fec8ea9d6a2cdb990ee8713a1c61931a1b6c2ce9a0e61d2e7f590bn,
+  ];
+  assert.deepEqual(r.map((x, fruit) => logNormalFp(x, salt(D.FRUIT_WEIGHT, fruit), DEFAULT_PARAMS.weightSigmaPpm)), [784636, 716674, 1061092]);
+  assert.deepEqual(r.map((x, fruit) => harvest(plant(10), x, {}, REG).fruits[fruit].weightG), [204, 186, 275], "W0 200, B 10");
+  const bred = withBredLine("w181", "apple", { w0g: 181 });
+  const onBred: Seed = { ...plant(10), line: "w181", depth: 1, starter: false };
+  assert.deepEqual(r.map((x, fruit) => harvest(onBred, x, {}, bred).fruits[fruit].weightG), [184, 168, 249], "W0 181, B 10");
 });
 
 test("fruits name their line; trait order does not change the harvest", () => {
