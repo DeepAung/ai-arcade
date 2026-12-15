@@ -1,10 +1,21 @@
 // KUB network and contract addresses.
-// Order: NEXT_PUBLIC_* env vars first, then the deployment table for the network
-// (testnet: contracts/deployments/testnet.json; mainnet: MAINNET_DEPLOYMENT below, fill it after the deploy).
+// Default network: mainnet (chain 96) once its addresses exist (NEXT_PUBLIC_* env vars or
+// contracts/deployments/mainnet.json), otherwise testnet. NEXT_PUBLIC_KUB_NETWORK=mainnet|testnet
+// forces one. Addresses resolve in order: NEXT_PUBLIC_* env var, then the deployment table for the
+// network (testnet.json / mainnet.json).
 
 import testnetDeployment from "../../../../contracts/deployments/testnet.json";
+import mainnetDeployment from "../../../../contracts/deployments/mainnet.json";
 
-export const IS_MAINNET = process.env.NEXT_PUBLIC_KUB_NETWORK === "mainnet";
+const ENV_NET = process.env.NEXT_PUBLIC_KUB_NETWORK;
+const MAINNET_ADDRESSES_CONFIGURED = Boolean(
+  process.env.NEXT_PUBLIC_GROVE_GAME_ADDRESS ||
+    process.env.NEXT_PUBLIC_GROVE_NFT_ADDRESS ||
+    process.env.NEXT_PUBLIC_GROVE_TOKEN_ADDRESS,
+);
+
+export const IS_MAINNET =
+  ENV_NET === "mainnet" ? true : ENV_NET === "testnet" ? false : MAINNET_ADDRESSES_CONFIGURED;
 
 export const KUB_NET = IS_MAINNET
   ? {
@@ -33,12 +44,8 @@ interface Deployment {
   MockUSDT?: string;
 }
 
-/** KUB Mainnet addresses. Fill these after the mainnet deploy (or set the NEXT_PUBLIC_* env vars). */
-export const MAINNET_DEPLOYMENT: Deployment = {
-  PixelGroveGame: "",
-  PixelGroveNFT: "",
-  GroveToken: "",
-};
+/** KUB Mainnet addresses, from contracts/deployments/mainnet.json (Ship Engineer fills it at deploy time). */
+export const MAINNET_DEPLOYMENT: Deployment = (mainnetDeployment as { contracts: Deployment }).contracts;
 
 const TESTNET_DEPLOYMENT = (testnetDeployment as { contracts: Deployment }).contracts;
 const DEPLOYMENT: Deployment = IS_MAINNET ? MAINNET_DEPLOYMENT : TESTNET_DEPLOYMENT;
@@ -58,6 +65,9 @@ export const CONTRACTS = {
   durianEntropy: "0xa32236611eC11980B1F15760eB3432f7e25EFdC8",
   durianKeeperUrl: "https://keeper-v21.durianfun.xyz/reveal",
 };
+
+/** True once the selected network has the two contracts the game needs. False on mainnet = "not deployed yet". */
+export const NETWORK_DEPLOYED = Boolean(CONTRACTS.groveGame && CONTRACTS.groveNft);
 
 /** Polling floor for every chain wait (public KUB RPCs ban IPs that poll faster). */
 export const POLL_MS = 12_000;

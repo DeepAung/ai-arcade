@@ -48,7 +48,7 @@ import {
   type TxPhase,
   type WorldRecord,
 } from "./grove";
-import { connectInjectedKubWallet, connectWalletConnectKub } from "./kubClient";
+import { connectInjectedKubWallet, connectWalletConnectKub, isKubChain, switchToKubNetwork } from "./kubClient";
 
 export interface ChainTx {
   id: number;
@@ -86,6 +86,10 @@ export interface GroveChain {
   walletName: string;
   connected: boolean;
   connect(via?: "injected" | "walletconnect"): Promise<void>;
+  /** One-tap switch of the wallet to the app's KUB network (button-driven, never automatic). */
+  switchNetwork(): Promise<void>;
+  /** True when the connected wallet sits on a different chain than KUB_NET. */
+  wrongNetwork: boolean;
   disconnect(): void;
 
   registry: Registry;
@@ -127,6 +131,7 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
   const [inFlight, setInFlight] = useState(0);
   const [error, setError] = useState("");
   const [txs, setTxs] = useState<ChainTx[]>([]);
+  const [wrongNetwork, setWrongNetwork] = useState(false);
   const nextId = useRef(1);
   const configured = chainConfigured();
 
@@ -160,16 +165,27 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
     try {
       const c = via === "walletconnect" ? await connectWalletConnectKub() : await connectInjectedKubWallet();
       setOwn({ provider: c.provider, address: c.address, walletName: c.walletName });
+      setWrongNetwork(!isKubChain(c.chainId));
     } catch (e) {
       setError(chainErrorText(e));
       throw e;
     }
   }, []);
 
+  /** One-tap switch to the app's KUB network; run only from the explicit UI button. */
+  const switchNetwork = useCallback(async () => {
+    const raw = (provider as unknown as { provider?: Parameters<typeof switchToKubNetwork>[0] } | null)?.provider;
+    if (!raw) throw new Error("Connect a wallet first");
+    await switchToKubNetwork(raw);
+    setWrongNetwork(false);
+    await refresh();
+  }, [provider, refresh]);
+
   const disconnect = useCallback(() => {
     setOwn(null);
     setSeeds([]);
     setBalances(null);
+    setWrongNetwork(false);
   }, []);
 
   /** Runs one action with a tx log entry; refreshes chain data afterwards. */
@@ -177,6 +193,11 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
     async <T>(label: string, fn: (p: BrowserProvider, onTx: OnTx) => Promise<T>): Promise<T> => {
       if (!provider) {
         const e = new Error("Connect a wallet first");
+        setError(e.message);
+        throw e;
+      }
+      if (wrongNetwork) {
+        const e = new Error(`Wallet is on another network — switch to ${KUB_NET.name} first`);
         setError(e.message);
         throw e;
       }
@@ -206,7 +227,7 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
         setInFlight((n) => n - 1);
       }
     },
-    [provider, refresh],
+    [provider, refresh, wrongNetwork],
   );
 
   const mintBaseSeed = useCallback((lineId: number) => run(`Mint ${registryRef.current.lines[chainLineKey(lineId)]?.name ?? `line ${lineId}`} seed`, (p, on) => txMintBaseSeed(p, lineId, on)), [run]);
@@ -256,6 +277,8 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
     connected: Boolean(provider && address),
     connect,
     disconnect,
+    switchNetwork,
+    wrongNetwork,
     registry,
     seeds,
     records,

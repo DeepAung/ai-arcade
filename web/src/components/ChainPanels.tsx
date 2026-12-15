@@ -4,7 +4,9 @@ import React, { useEffect, useState } from "react";
 import type { BrowserProvider } from "ethers";
 import {
   ArrowRightLeft,
+  Check,
   Coins,
+  Copy,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -295,12 +297,12 @@ function SectionCard({
 }) {
   return (
     <div className="panel space-y-2.5 p-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="panel-title flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h3 className="panel-title flex min-w-0 items-center gap-1.5">
           {icon}
           {title}
         </h3>
-        {aside}
+        {aside && <div className="ml-auto max-w-full overflow-hidden">{aside}</div>}
       </div>
       {children}
     </div>
@@ -652,6 +654,27 @@ function shortHash(h: string) {
   return `${h.slice(0, 8)}…`;
 }
 
+/** Copies a full tx hash (for the hackathon submission form); flashes a check when copied. */
+function CopyHash({ hash }: { hash: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      title={hash}
+      aria-label={`Copy transaction hash ${hash}`}
+      onClick={() =>
+        void navigator.clipboard.writeText(hash).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1200);
+        })
+      }
+      className="shrink-0 text-ink-soft hover:text-forest"
+    >
+      {copied ? <Check className="h-3 w-3 text-forest" aria-hidden /> : <Copy className="h-3 w-3" aria-hidden />}
+    </button>
+  );
+}
+
 function traitNames(seed: Seed) {
   return seed.traits.map((t) => TRAIT_MAP[t]?.name ?? t).join(", ");
 }
@@ -720,7 +743,9 @@ export function GroveChainPanel({
     return (
       <SectionCard icon={<Sprout className="h-4 w-4" aria-hidden />} title="Seeds on chain">
         <p className="text-xs text-ink-soft">
-          No game contract set for {KUB_NET.name}. Set NEXT_PUBLIC_GROVE_GAME_ADDRESS and NEXT_PUBLIC_GROVE_NFT_ADDRESS.
+          {IS_MAINNET
+            ? "Pixel Grove is not deployed on KUB Mainnet yet — the game contracts go live at the mainnet release. Testnet stays available in the meantime."
+            : "No game contract set for this network. Set NEXT_PUBLIC_GROVE_GAME_ADDRESS and NEXT_PUBLIC_GROVE_NFT_ADDRESS."}
         </p>
       </SectionCard>
     );
@@ -735,24 +760,31 @@ export function GroveChainPanel({
         icon={<Sprout className="h-4 w-4" aria-hidden />}
         title="Seeds on chain"
         aside={
-          <span className="chip px-1.5 py-0.5 text-[11px] font-semibold">
-            <span className={`h-2 w-2 rounded-full ${chain.connected ? "bg-leaf" : "bg-stone-300"}`} aria-hidden />
-            {KUB_NET.name} · {KUB_NET.id}
+          <span className="chip flex max-w-full items-center truncate px-1.5 py-0.5 text-[11px] font-semibold">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${chain.connected ? "bg-leaf" : "bg-stone-300"}`} aria-hidden />
+            <span className="truncate">
+              {KUB_NET.name} · {KUB_NET.id}
+            </span>
           </span>
         }
       >
         {!chain.connected ? (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => act(() => chain.connect())} className="btn flex-1">
-              <Wallet className="h-4 w-4" aria-hidden />
-              Connect wallet
-            </button>
-            {process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID && (
-              <button type="button" onClick={() => act(() => chain.connect("walletconnect"))} className="btn btn-soft">
-                KUB Wallet QR
+          <>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => act(() => chain.connect())} className="btn flex-1">
+                <Wallet className="h-4 w-4" aria-hidden />
+                Connect wallet
               </button>
-            )}
-          </div>
+              {IS_MAINNET && process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID && (
+                <button type="button" onClick={() => act(() => chain.connect("walletconnect"))} className="btn btn-soft">
+                  KUB Wallet QR
+                </button>
+              )}
+            </div>
+            <p className="text-[10px] text-ink-soft">
+              KUB Wallet (QR, mainnet only) is a smart account: it sends transactions, it never signs messages.
+            </p>
+          </>
         ) : (
           <div className="flex items-center justify-between gap-2 text-xs">
             <a
@@ -781,6 +813,18 @@ export function GroveChainPanel({
                 <RefreshCw className={`h-3.5 w-3.5 ${chain.loading ? "animate-spin" : ""}`} aria-hidden />
               </button>
             </span>
+          </div>
+        )}
+
+        {chain.wrongNetwork && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[5px] border-2 border-harvest bg-[#fff1df] px-2 py-1 text-[11px]">
+            <span className="text-harvest-dark">
+              Wallet is on another network — this app runs on {KUB_NET.name} (chain {KUB_NET.id}).
+            </span>
+            <button type="button" onClick={() => act(() => chain.switchNetwork())} className="btn btn-sm btn-soft shrink-0">
+              <ArrowRightLeft className="h-3 w-3" aria-hidden />
+              Switch to {KUB_NET.name}
+            </button>
           </div>
         )}
 
@@ -904,9 +948,12 @@ export function GroveChainPanel({
               <span>
                 Breed → seed #{lastBreed.tokenId} · {lineName(lastBreed.line)} {lastBreed.known ? "" : "(discovery roll)"}
               </span>
-              <a href={explorerTxUrl(lastBreed.hash)} target="_blank" rel="noreferrer" className="text-forest">
-                <ExternalLink className="h-3 w-3" aria-hidden />
-              </a>
+              <span className="flex items-center gap-1.5">
+                <CopyHash hash={lastBreed.hash} />
+                <a href={explorerTxUrl(lastBreed.hash)} target="_blank" rel="noreferrer" className="text-forest">
+                  <ExternalLink className="h-3 w-3" aria-hidden />
+                </a>
+              </span>
             </div>
           )}
           {lastHarvest && (
@@ -916,9 +963,12 @@ export function GroveChainPanel({
                   Harvest #{lastHarvest.seedId} · {lineName(lastHarvest.line)}
                   {lastHarvest.seedReturned ? ` · seed #${lastHarvest.seedReturned} returned` : ""}
                 </span>
-                <a href={explorerTxUrl(lastHarvest.hash)} target="_blank" rel="noreferrer" className="text-forest">
-                  <ExternalLink className="h-3 w-3" aria-hidden />
-                </a>
+                <span className="flex items-center gap-1.5">
+                  <CopyHash hash={lastHarvest.hash} />
+                  <a href={explorerTxUrl(lastHarvest.hash)} target="_blank" rel="noreferrer" className="text-forest">
+                    <ExternalLink className="h-3 w-3" aria-hidden />
+                  </a>
+                </span>
               </div>
               {lastHarvest.result.fruits.map((f, i) => {
                 const rec = recordFor(lastHarvest.line);
@@ -1002,14 +1052,20 @@ export function GroveChainPanel({
                 {t.phase !== "done" && <div className="truncate text-[10px] text-ink-soft">{t.message}</div>}
                 <div className="flex gap-2 font-mono text-[10px]">
                   {t.hash && (
-                    <a href={explorerTxUrl(t.hash)} target="_blank" rel="noreferrer" className="text-forest hover:underline">
-                      tx {shortHash(t.hash)}
-                    </a>
+                    <>
+                      <a href={explorerTxUrl(t.hash)} target="_blank" rel="noreferrer" className="text-forest hover:underline">
+                        tx {shortHash(t.hash)}
+                      </a>
+                      <CopyHash hash={t.hash} />
+                    </>
                   )}
                   {t.settleHash && (
-                    <a href={explorerTxUrl(t.settleHash)} target="_blank" rel="noreferrer" className="text-forest hover:underline">
-                      reveal {shortHash(t.settleHash)}
-                    </a>
+                    <>
+                      <a href={explorerTxUrl(t.settleHash)} target="_blank" rel="noreferrer" className="text-forest hover:underline">
+                        reveal {shortHash(t.settleHash)}
+                      </a>
+                      <CopyHash hash={t.settleHash} />
+                    </>
                   )}
                   {t.rollId && <span className="text-ink-soft">roll {t.rollId}</span>}
                 </div>

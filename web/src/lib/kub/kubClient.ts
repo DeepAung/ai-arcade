@@ -63,9 +63,16 @@ export function discoverEip6963Wallets(
   });
 }
 
-async function ensureKubNetwork(raw: EIP1193Provider): Promise<void> {
-  const chainIdHex = (await raw.request({ method: "eth_chainId" })) as string;
-  if (parseInt(chainIdHex, 16) === KUB_NET.id) return;
+/** True when the wallet sits on the app's KUB network. */
+export function isKubChain(chainId: number | undefined): boolean {
+  return chainId === KUB_NET.id;
+}
+
+/**
+ * One-tap network switch, run only from the explicit "Switch network" button (never automatic):
+ * asks the wallet to switch, and to add the chain first when the wallet does not know it.
+ */
+export async function switchToKubNetwork(raw: EIP1193Provider): Promise<void> {
   try {
     await raw.request({
       method: "wallet_switchEthereumChain",
@@ -101,6 +108,7 @@ export async function connectInjectedKubWallet(preferredRdns?: string): Promise<
   provider: BrowserProvider;
   address: string;
   walletName: string;
+  chainId: number;
 }> {
   const wallets = await discoverEip6963Wallets();
   let chosen =
@@ -121,13 +129,14 @@ export async function connectInjectedKubWallet(preferredRdns?: string): Promise<
   }
 
   await chosen.provider.request({ method: "eth_requestAccounts" });
-  await ensureKubNetwork(chosen.provider);
+  // No automatic network switch: the UI shows a one-tap "Switch network" button instead.
 
+  const chainIdHex = (await chosen.provider.request({ method: "eth_chainId" })) as string;
   const provider = new BrowserProvider(chosen.provider);
   provider.pollingInterval = 12_000;
   const signer = await provider.getSigner();
   const address = await signer.getAddress();
-  return { raw: chosen.provider, provider, address, walletName: chosen.name };
+  return { raw: chosen.provider, provider, address, walletName: chosen.name, chainId: parseInt(chainIdHex, 16) };
 }
 
 export async function connectWalletConnectKub(): Promise<{
@@ -135,6 +144,7 @@ export async function connectWalletConnectKub(): Promise<{
   provider: BrowserProvider;
   address: string;
   walletName: string;
+  chainId: number;
 }> {
   const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
   if (!projectId) {
@@ -165,7 +175,7 @@ export async function connectWalletConnectKub(): Promise<{
   provider.pollingInterval = 12_000;
   const signer = await provider.getSigner();
   const address = await signer.getAddress();
-  return { raw, provider, address, walletName: "KUB Wallet (WC)" };
+  return { raw, provider, address, walletName: "KUB Wallet (WC)", chainId: KUB_NET.id };
 }
 
 export async function fetchKubBalances(address: string): Promise<KubBalances> {

@@ -1,0 +1,10 @@
+{
+  "network": "kubMainnet",
+  "chainId": 96,
+  "deployedAt": "",
+  "contracts": {
+    "PixelGroveGame": "",
+    "PixelGroveNFT": "",
+    "GroveToken": ""
+  }
+}
