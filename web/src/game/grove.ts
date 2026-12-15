@@ -31,6 +31,7 @@ import {
   type Registry,
   type Seed,
 } from "./spec/index.ts";
+import { NEW_DEMO, startDay, type DemoState } from "./demo.ts";
 
 export type Weather = "Clear" | "Rain" | "Snow" | "Golden" | "Meteor" | "Rainbow";
 
@@ -95,6 +96,8 @@ export interface GroveState {
   nextId: number;
   /** Lines whose Codex trophy was taken (once per line). */
   codexTrophies: string[];
+  /** Quests, contest, showcase NFTs and market: a browser demo (demo.ts). */
+  demo: DemoState;
   // Chain bookkeeping, read by the wallet panel.
   kubTxHistory: { hash: string; label: string; timestamp: number }[];
   solanaTxHistory: { sig: string; label: string; timestamp: number }[];
@@ -120,6 +123,7 @@ export function createGrove(now = Date.now()): GroveState {
     weatherUntil: now + WEATHER_MS,
     nextId: STARTER_LINES.length + 1,
     codexTrophies: [],
+    demo: NEW_DEMO,
     kubTxHistory: [],
     solanaTxHistory: [],
   };
@@ -169,7 +173,7 @@ export function loadGrove(raw: string | null): GroveState | null {
       ...parsed.fruits.map((f) => f.line),
     ];
     if (!lines.every((line) => parsed.registry.lines[line])) return null;
-    return parsed;
+    return { ...parsed, demo: { ...NEW_DEMO, ...parsed.demo } }; // saves from before the demo have none
   } catch {
     return null;
   }
@@ -403,8 +407,9 @@ export function setWeather(state: GroveState, weather: Weather, now: number): Gr
   return { ...state, weather, weatherUntil: now + WEATHER_MS, pots: sawRainbow };
 }
 
-/** Called by the tick loop: rotates the weather when the current one ends. */
-export function tick(state: GroveState, now: number): GroveState {
+/** Called by the tick loop: puts up a new day's quests and rotates the weather when the current one ends. */
+export function tick(prev: GroveState, now: number): GroveState {
+  const state = startDay(prev, now);
   if (now >= state.weatherUntil) return setWeather(state, WEATHER_POOL[Math.floor(Math.random() * WEATHER_POOL.length)], now);
   return state;
 }

@@ -39,8 +39,6 @@ import {
   BASE_LINES,
   BUFFS,
   DEFAULT_PARAMS,
-  MUTATIONS,
-  QUALITIES,
   SIGNATURE_PARTS,
   TRAIT_MAP,
   expressLine,
@@ -54,8 +52,6 @@ import {
   type BreedOutcome,
   type BuffId,
   type LineDef,
-  type MutationId,
-  type QualityId,
   type Registry,
   type Seed,
 } from "@/game/spec";
@@ -88,11 +84,13 @@ import {
 } from "@/game/grove";
 import { isSfxMuted, setSfxMuted, sfx } from "@/game/sfx";
 import { lineNameChoices } from "@/lib/lineNames";
-import { PixelFruitIcon, PixelSeedIcon, lineArt, plantArt } from "./PixelArt";
+import { PixelSeedIcon, lineArt, plantArt } from "./PixelArt";
 import { PotShelves, WEATHER_LABEL, WindowScene } from "./GardenScene";
-import { PanelHeading, TierBadge, formatRemaining } from "./ui";
+import { FruitRow, PixelCoin } from "./FruitRow";
+import { GoalsPanel } from "./GoalsPanel";
+import { PanelHeading, formatRemaining } from "./ui";
 
-type TabId = "garden" | "bag" | "breed" | "almanac" | "shop" | "wallet";
+type TabId = "garden" | "bag" | "breed" | "almanac" | "goals" | "shop" | "wallet";
 type PanelTabId = Exclude<TabId, "garden">;
 
 const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
@@ -100,6 +98,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: "bag", label: "Bag", icon: Backpack },
   { id: "breed", label: "Breed", icon: FlaskConical },
   { id: "almanac", label: "Almanac", icon: BookOpen },
+  { id: "goals", label: "Goals", icon: Trophy },
   { id: "shop", label: "Shop", icon: Store },
   { id: "wallet", label: "Wallet", icon: Wallet },
 ];
@@ -126,24 +125,6 @@ const OUTCOME_TITLE: Record<BreedOutcome, string> = {
   parentB: "Took after a parent",
 };
 
-const QUALITY_COLOR: Record<QualityId, string> = {
-  poor: "#8a7b6a",
-  normal: "#247a55",
-  silver: "#6b7d8c",
-  gold: "#b07c00",
-  iridium: "#7f47b8",
-};
-
-const MUTATION_EMOJI: Record<MutationId, string> = {
-  wet: "💧",
-  frozen: "❄️",
-  golden: "✨",
-  starlit: "🌠",
-  rainbow: "🌈",
-};
-
-const mutationOf = (id: MutationId) => MUTATIONS.find((m) => m.id === id)!;
-const qualityOf = (id: QualityId) => QUALITIES.find((q) => q.id === id)!;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const coins = (n: number) => n.toLocaleString();
 
@@ -154,19 +135,6 @@ function WeatherIcon({ weather }: { weather: Weather }) {
   if (weather === "Golden") return <Sun className="h-4 w-4 text-amber-600" aria-hidden />;
   if (weather === "Rainbow") return <Rainbow className="h-4 w-4 text-fuchsia-600" aria-hidden />;
   return <CloudSun className="h-4 w-4 text-harvest-dark" aria-hidden />;
-}
-
-function PixelCoin({ size = 14 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" aria-hidden className="shrink-0">
-      <rect x="2" y="0" width="4" height="8" fill="#b88f1c" />
-      <rect x="0" y="2" width="8" height="4" fill="#b88f1c" />
-      <rect x="1" y="1" width="6" height="6" fill="#b88f1c" />
-      <rect x="2" y="1" width="4" height="6" fill="#f4c542" />
-      <rect x="1" y="2" width="6" height="4" fill="#f4c542" />
-      <rect x="3" y="2" width="2" height="4" fill="#fbe08a" />
-    </svg>
-  );
 }
 
 /** Icon, line name and genes of one seed. */
@@ -199,35 +167,6 @@ function SeedSummary({ seed, registry }: { seed: Seed; registry: Registry }) {
         </div>
       </div>
     </>
-  );
-}
-
-/** One fruit: icon, line, tier, quality, weight, weather mutation and affixes. The caller adds the price or the trophy button. */
-function FruitRow({ fruit, registry, children }: { fruit: BasketFruit; registry: Registry; children?: React.ReactNode }) {
-  const m = fruit.mutation ? mutationOf(fruit.mutation) : null;
-  return (
-    <div className="tile flex items-center gap-2.5 p-2">
-      <PixelFruitIcon art={lineArt(registry.lines[fruit.line])} mutation={fruit.mutation} size={30} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold">
-          <span className="truncate">{lineName(registry, fruit.line)}</span>
-          <TierBadge tier={fruit.tier} />
-          {m && (
-            <span className="text-[10px] font-semibold text-violet-700">
-              {MUTATION_EMOJI[m.id]} {m.name} ×{m.multiplier}
-            </span>
-          )}
-        </div>
-        <div className="text-[11px] text-ink-soft">
-          <span className="font-semibold" style={{ color: QUALITY_COLOR[fruit.quality] }}>
-            {qualityOf(fruit.quality).name}
-          </span>{" "}
-          · {coins(fruit.weightG)} g
-          {fruit.affixes.length > 0 && <span className="font-semibold text-amber-800"> · {fruit.affixes.join(", ")}</span>}
-        </div>
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -765,7 +704,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                 aria-label="Game sections"
                 className="wood-bar fixed inset-x-0 bottom-0 z-30 border-t-4 border-b-0 border-t-wood-dark lg:sticky lg:top-[51px] lg:z-20 lg:border-t-0 lg:border-b-[3px]"
               >
-                <div className="mx-auto grid max-w-xl grid-cols-6 lg:max-w-none lg:grid-cols-5">
+                <div className="mx-auto grid max-w-xl grid-cols-7 lg:max-w-none lg:grid-cols-6">
                   {TABS.map((tab) => {
                     const Icon = tab.icon;
                     const active = activeTab === tab.id;
@@ -1004,6 +943,11 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                       )}
                     </div>
                   </>
+                )}
+
+                {/* GOALS: quests, contest, showcase NFTs, market (browser demo) */}
+                {panelTab === "goals" && (
+                  <GoalsPanel grove={grove} current={() => groveRef.current} update={setGrove} now={now} demoTools={speed > 1} pushToast={pushToast} />
                 )}
 
                 {/* SHOP */}
