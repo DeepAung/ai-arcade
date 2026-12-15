@@ -1,7 +1,9 @@
 // RNG that ports to Solidity. One 256-bit reveal `r` (one Durian Entropy roll) drives every draw.
 // There is NO state: each draw is keccak256(abi.encode("DurianEntropy.pick", r, salt)) % max,
-// the exact scheme of EntropyLib.pick(r, salt, max). Two rolls are used per game action:
-// one for a breed (plus one for planting: grow time) and one for a harvest.
+// the exact scheme of EntropyLib.pick(r, salt, max). One roll per breed and one per harvest (the contract stores
+// it in rngOf(rollId)). Grow time reuses the roll that minted the seed: r = rngOf(seed.rollId) + cycle (see growth.ts).
+// Domains 1-9 and 15 are drawn ON CHAIN by PixelGroveGameBase (same salts); the browser mirrors them.
+// Domains 10-14 are browser-only (grow time, fruit). Domain 16 is off-chain only (daily order board, day seed).
 //
 // Salt layout (uint256): salt = (domain << 24) | (i << 16) | (j << 8) | k, each of i,j,k < 256.
 // Solidity: uint256 salt = (uint256(domain) << 24) | (uint256(i) << 16) | (uint256(j) << 8) | k;
@@ -12,8 +14,8 @@
 //  2       LINE_SIG      0 / 1          -            -   signature trait from parent A / B line (n traits)
 //  3       LINE_W0       0              -            -   new line W0 factor 900..1100 (201)
 //  4       LINE_PART     0              -            -   signature part from pair hash (library size)
-//  5       ALLELE        locus 0..4     0            -   side taken from parent A (2)
-//                                       1            -   side taken from parent B (2)
+//  5       ALLELE        locus 0..4     0            -   side taken from parent A's LINE (2); new line only
+//                                       1            -   side taken from parent B's LINE (2)
 //                                       2            -   mutation roll, allele from A (1000)
 //                                       3            -   mutation target, allele from A (n alleles)
 //                                       4            -   mutation roll, allele from B (1000)
@@ -23,14 +25,16 @@
 //  8       TRAIT_NEW     0              -            -   new trait roll (1000)
 //                        1              -            -   rarity tier (sum of rarity weights = 100)
 //                        2              -            -   trait inside tier (weighted, signature x3)
+//                                                            parent A/B = CALL order of breed(seedA, seedB), like the chain
 //  9       TRAIT_TRIM    iteration      -            -   index to drop while > 2 traits (current length)
-// 10       GROW_X        0              -            -   LogNormal(0,0.15) grow-time factor, 192 bit
+// 10       GROW_X        0              -            -   LogNormal(0,0.15) grow-time factor, 192 bit (r = seed roll + cycle)
 // 11       FRUIT_TIER    fruit          step 0..4    -   climb to the next tier (1000)
 // 12       FRUIT_QUAL    fruit          0            -   base quality roll (100)
 //                                       1            -   L step-up roll (100)
 // 13       FRUIT_WEIGHT  fruit          -            -   LogNormal(0,0.25) weight factor, 192 bit
-// 14       FRUIT_MUT     fruit          mutation 0..4 -  mutation roll (1000000)
-// 15       SEED_RETURN   0              -            -   seed back this cycle (100)
+// 14       FRUIT_MUT     fruit          mutation 0..4 -  mutation roll (1000000), weather active at harvest
+// 15       SEED_RETURN   0              -            -   seed back this cycle (100), bred lines only
+// 16       ORDER         order 0..4     field        -   daily order board (off chain, r = day seed)
 //
 // Normal draw (Irwin-Hall): v = pick(r, salt, 2^192); 12 chunks of 16 bits (chunk k = (v >> 16k) & 0xffff);
 // sum S of the 12 chunks has mean 393210 and sd ~65536; z (in 1/131072 of a sigma) = 2*S - 786420.
@@ -54,6 +58,7 @@ export const D = {
   FRUIT_WEIGHT: 13,
   FRUIT_MUT: 14,
   SEED_RETURN: 15,
+  ORDER: 16,
 } as const;
 
 /** bytes32("DurianEntropy.pick"): left aligned, zero padded, like the Solidity constant. */
@@ -75,6 +80,11 @@ export function pick(r: bigint, s: bigint, max: bigint | number): bigint {
   if (r < 0n || r > MASK_256) throw new Error("r must be a uint256");
   const h = keccak256(concat([D_PICK, toBeHex(r, 32), toBeHex(s, 32)]));
   return BigInt(h) % m;
+}
+
+/** (a + b) mod 2^256, like an unchecked uint256 add. */
+export function addMod256(a: bigint, b: bigint | number): bigint {
+  return (a + BigInt(b)) & MASK_256;
 }
 
 /** pick() for small ranges, as a number. */

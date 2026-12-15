@@ -6,7 +6,10 @@
 
 import { DEFAULT_PARAMS, type Params } from "./config.ts";
 
-/** Seed shop prices in coins for the 8 base lines (about 50% of one cycle's gross). */
+/**
+ * Seed shop prices in coins for the 8 base lines. Rev 2: base seeds are never used up, so this is a one-time
+ * unlock per line (price brief v2), not a per-cycle cost.
+ */
 export const SEED_PRICES: Readonly<Record<string, number>> = {
   apple: 40,
   pear: 40,
@@ -43,12 +46,16 @@ export interface SellOptions {
   merchant: number | null;
   /** True when the fruit can only be sold at auction (or to the Codex). */
   auctionOnly: boolean;
-  /** Flat Codex trophy buyout: only for fruit above the merchant cap, and only once per cultivar. */
+  /** Flat Codex trophy buyout: only for fruit above the merchant cap, and only once (see SellContext). */
   codexTrophy: number | null;
 }
 
 export interface SellContext {
-  /** True when this cultivar's Codex trophy was already claimed. The trophy is once per cultivar, never a repeat faucet. */
+  /**
+   * True when the Codex trophy for this fruit was already claimed. Never a repeat faucet.
+   * TODO(spec): rev 2's Codex counts LINES only, so the trophy is probably once per LINE (price brief v2 says so);
+   * not decided by the lead yet. The caller decides the scope; this function only reads the flag.
+   */
   trophyClaimed?: boolean;
 }
 

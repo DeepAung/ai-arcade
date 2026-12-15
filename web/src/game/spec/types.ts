@@ -1,4 +1,4 @@
-// Pixel Grove spec types (Block 1 breeding + Block 2 harvest). Pure data, no React.
+// Pixel Grove spec types (Block 1 breeding + Block 2 harvest, spec rev 2). Pure data, no React.
 
 export type Dominance = "D" | "I" | "R";
 
@@ -20,6 +20,7 @@ export interface LocusDef {
 
 export type Rarity = "common" | "rare" | "epic" | "legendary";
 export type MutationId = "wet" | "frozen" | "golden" | "starlit" | "rainbow";
+export type WeatherMutationId = Exclude<MutationId, "rainbow">;
 export type TierId = "common" | "uncommon" | "rare" | "epic" | "legendary" | "mythic";
 export type QualityId = "poor" | "normal" | "silver" | "gold" | "iridium";
 
@@ -29,7 +30,7 @@ export interface TraitDef {
   rarity: Rarity;
   /** Harvest cycles this trait grants (Perennial 2, Evergreen 3). */
   cycles?: number;
-  /** Mutation whose rate doubles when the plant has this trait. */
+  /** Mutation whose chance doubles when the plant has this trait. */
   mutationBoost?: MutationId;
   /** Affix this trait unlocks (Affixes are OUT of today's slice; name kept for later). */
   affix: string;
@@ -44,42 +45,66 @@ export interface Genes {
 /** One allele pair per locus; each value is an index into LOCI[locus].alleles. */
 export type AllelePair = readonly [number, number];
 
-/** A seed or a plant: the same genome. Hidden alleles are in `alleles`. */
+/** Chain bookkeeping of a seed NFT (getSeed). Absent for seeds made locally (tests, offline demo). */
+export interface SeedChainInfo {
+  tokenId?: number;
+  /** The roll that minted this seed (0 for minted starting seeds). Grow time uses rngOf(rollId). */
+  rollId: bigint;
+  /** Harvest cycles already used (the chain records it for bred plants only). */
+  harvestsUsed: number;
+  /** Parent token ids (0 for starting seeds). */
+  parentA: number;
+  parentB: number;
+  /** Token id this seed was returned from (0 if none). */
+  cloneOf: number;
+  breeder?: string;
+}
+
+/**
+ * A seed or a plant (the same thing). Rev 2: looks belong to the LINE (LineDef.alleles), so a seed has no alleles;
+ * plants of one line differ only by V/B/L and up to 2 traits.
+ */
 export interface Seed {
   line: string;
   depth: number;
+  /** The line's parent lines (sorted), null for base lines. */
   parents: readonly [string, string] | null;
-  /** 5 loci, in LOCI order: tree, leaf, fruitShape, fruitColor, pattern. */
-  alleles: readonly AllelePair[];
   genes: Genes;
-  /** At most 2 trait ids. */
+  /** At most 2 trait ids, in chain slot order (trait1, trait2). Breeding draws use the slot, nothing else does. */
   traits: readonly string[];
+  chain?: SeedChainInfo;
 }
 
 export interface LineDef {
-  /** Base lines use the slug (apple). Bred lines use "(a+b)" of the sorted parent line ids. */
+  /** Base lines use the slug (apple). Chain lines use chainLineKey(n) ("line-9"); offline discoveries "(a+b)". */
   id: string;
-  /** Display name. Bred lines are named by AI once, outside this module; defaults to the id. */
+  /** Display name. Bred lines are named once by the discoverer (nameLine); defaults to the id. */
   name: string;
   isBase: boolean;
   depth: number;
+  /** Sorted parent line ids, null for base lines. */
   parents: readonly [string, string] | null;
+  /** The line's locked allele pairs, 5 loci in LOCI order. Every plant of the line shows these looks. */
+  alleles: readonly AllelePair[];
   /** Gene centre mu for V/B/L. */
   mu: Genes;
   /** Heritability h² in permille (700 = 0.7). */
   h2: number;
-  /** Signature traits (weight x3 when a new trait rolls). */
+  /** Signature traits (weight x3 when a new trait rolls). Base seeds carry the FIRST one. */
   signatureTraits: readonly string[];
   soil?: string;
   /** Base fruit weight W0 in grams. */
   w0g: number;
-  /** Signature visual part picked from the pair hash (bred lines only). */
+  /** Signature visual part 0..15 (bred lines; 0 for base lines). */
   signaturePart?: number;
-  /** Base lines only: the true allele pairs of the starting seed. */
-  baseAlleles?: readonly AllelePair[];
+  /** On-chain line id (1..8 = base lines in data.ts order). */
+  chainId?: number;
+  discoverer?: string;
+  /** Unix seconds. */
+  discoveredAt?: number;
 }
 
-/** The discovered-line list (on-chain later). Base lines plus every discovered recipe. */
+/** The discovered-line list (the chain's `lines`). Base lines plus every discovered line. */
 export interface Registry {
   lines: Readonly<Record<string, LineDef>>;
 }
@@ -92,17 +117,35 @@ export interface Look {
 
 export type BreedOutcome = "same" | "discovered" | "known" | "parentA" | "parentB";
 
+/** The contract's verdict from BreedResolved: the child's line and whether the pair resolved without a draw. */
+export interface BreedVerdict {
+  /** Registry id of the child's line (use chainLineKey(event.line)). */
+  line: string;
+  known: boolean;
+}
+
 export interface BreedResult {
   child: Seed;
   outcome: BreedOutcome;
-  /** Set only when this pairing discovered a new line (add it with registerLine). */
+  /** Set only when this breed created a line that was not in the registry (add it with registerLine). */
   newLine: LineDef | null;
 }
 
-/** Hours (events for rainbow) the plant spent in each condition while growing. */
-export type WeatherHours = Partial<Record<MutationId, number>>;
+/**
+ * Weather active at the moment of harvest. Wet/Frozen/Golden/Starlit roll per fruit when active.
+ * `rainbow` = rainbow events the plant saw while growing (5% each).
+ */
+export interface HarvestWeather {
+  wet?: boolean;
+  frozen?: boolean;
+  golden?: boolean;
+  starlit?: boolean;
+  rainbow?: number;
+}
 
 export interface Fruit {
+  /** Line of the plant that gave this fruit. */
+  line: string;
   tier: TierId;
   quality: QualityId;
   weightG: number;
@@ -113,8 +156,8 @@ export interface Fruit {
 
 export interface HarvestResult {
   fruits: Fruit[];
-  /** True when a seed of this plant's line is returned this cycle. */
+  /** True when the chain mints a returned seed this cycle (bred lines only, 10%). Mirrors HarvestResolved.seedReturned != 0. */
   seedReturned: boolean;
-  /** Total harvest cycles this plant gives (1-3). */
+  /** Total harvest cycles this plant gives (1-3). Base plants on chain: unlimited, see harvestsLeft(). */
   cycles: number;
 }
