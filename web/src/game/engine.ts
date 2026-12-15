@@ -497,10 +497,10 @@ export function makeStarterSeed(
   };
 }
 
-export function createInitialState(): GameState {
-  const pots: PotState[] = POT_UNLOCK_COSTS.map((cost, idx) => ({
-    id: idx,
-    unlocked: cost === 0,
+export function createEmptyPot(id: number, unlocked = true): PotState {
+  return {
+    id,
+    unlocked,
     mode: "empty",
     isHybrid: false,
     plantedAt: 0,
@@ -508,7 +508,11 @@ export function createInitialState(): GameState {
     harvestsDone: 0,
     maxHarvests: 1,
     mutation: "None",
-  }));
+  };
+}
+
+export function createInitialState(): GameState {
+  const pots = POT_UNLOCK_COSTS.map((cost, idx) => createEmptyPot(idx, cost === 0));
 
   let seeds: SeedStack[] = [];
   seeds = addSeedToBag(seeds, makeStarterSeed("sun_sprout", { v: 2 }), 3);
@@ -539,4 +543,13 @@ export function createInitialState(): GameState {
     kubTxHistory: [],
     usdtSpentTotal: 0,
   };
+}
+
+/** Brings pots from older saves in line with the current shelf layout. */
+export function normalizePots(pots: PotState[]): PotState[] {
+  return POT_UNLOCK_COSTS.map((cost, idx) => {
+    const saved = pots[idx];
+    if (!saved) return createEmptyPot(idx, cost === 0);
+    return cost === 0 && !saved.unlocked ? { ...saved, unlocked: true } : saved;
+  });
 }
