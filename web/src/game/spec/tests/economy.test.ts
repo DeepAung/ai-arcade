@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BASE_LINES, BUFF_PRICES, DEFAULT_PARAMS, SEED_PRICES, auctionSettlement, fruitPrice, seedPrice, sellOptions } from "../index.ts";
+import { BASE_LINES, BUFFS, BUFF_PRICES, DEFAULT_PARAMS, SEED_PRICES, auctionSettlement, fruitPrice, seedPrice, sellOptions } from "../index.ts";
 
 test("every base line has a seed price, bred lines have none", () => {
   for (const l of BASE_LINES) assert.ok(SEED_PRICES[l.id] > 0, l.id);
@@ -33,4 +33,24 @@ test("auction fee is 5%, rounded down, and burned", () => {
   assert.deepEqual(auctionSettlement(20_000), { fee: 1_000, sellerGets: 19_000 });
   assert.deepEqual(auctionSettlement(19), { fee: 0, sellerGets: 19 });
   assert.deepEqual(auctionSettlement(-5), { fee: 0, sellerGets: 0 });
+});
+
+test("Codex trophy is once per cultivar", () => {
+  assert.equal(sellOptions(16_560).codexTrophy, 25_000);
+  assert.equal(sellOptions(16_560, DEFAULT_PARAMS, { trophyClaimed: true }).codexTrophy, null);
+  assert.equal(sellOptions(16_560, DEFAULT_PARAMS, { trophyClaimed: true }).auctionOnly, true);
+});
+
+test("the weight cap is exact for odd W0", () => {
+  assert.equal(fruitPrice(5, 4, -1, 1000, 199), 19_200); // 1600 x 8 x 1.5
+  assert.equal(fruitPrice(0, 1, -1, 199, 199), 5);
+});
+
+test("seedPrice ignores prototype keys", () => {
+  assert.equal(seedPrice("constructor"), null);
+  assert.equal(seedPrice("toString"), null);
+});
+
+test("buff effects are flagged as not wired yet", () => {
+  for (const b of BUFFS) assert.equal(b.implemented, false, b.id);
 });
