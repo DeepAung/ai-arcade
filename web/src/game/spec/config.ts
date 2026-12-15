@@ -38,6 +38,15 @@ export interface Params {
   /** Mutation chance per hour (rainbow: per event), in ppm. */
   mutationRatePpm: Readonly<Record<"wet" | "frozen" | "golden" | "starlit" | "rainbow", number>>;
   mutationBoostMul: number; // trait doubles the rate
+  // Economy (Research Desk price brief, 15 Dec 2026; adopted by the team)
+  /** Cap on the weight price factor W/W0, in percent (150 = x1.5). The weight itself is not capped. */
+  weightPriceCapPct: number;
+  /** Most the merchant pays for one fruit. Fruit worth more can only go to auction (or the Codex trophy). */
+  merchantCapCoins: number;
+  /** Auction fee in percent of the sale price; the fee is burned (a coin sink). */
+  auctionFeePct: number;
+  /** Flat Codex trophy buyout for a fruit above the merchant cap (plus a permanent Codex display). */
+  codexTrophyCoins: number;
 }
 
 /** Price table from the first spec draft (Block 2), kept for reference and for switching back. */
@@ -75,6 +84,10 @@ export const DEFAULT_PARAMS: Params = {
   bredSeedReturnPct: 10,
   mutationRatePpm: { wet: 30000, frozen: 20000, golden: 10000, starlit: 20000, rainbow: 50000 },
   mutationBoostMul: 2,
+  weightPriceCapPct: 150,
+  merchantCapCoins: 16000,
+  auctionFeePct: 5,
+  codexTrophyCoins: 25000,
 };
 
 /** Highest accepted demo multiplier. */
