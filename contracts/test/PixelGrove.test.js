@@ -87,6 +87,7 @@ describe("Pixel Grove Contracts (KUB istanbul hardfork)", function () {
 
   it("executes Burn-to-Breed with provably-fair randomness and Solana Cross-Chain Sunberry", async function () {
     const { player, nft, game } = await deployFixture();
+    await game.connect(player).claimHarvestCoins(ethers.parseEther("500"));
 
     await game.connect(player).mintHeritageSeed({
       speciesCode: 13, tier: 2, v: 4, b: 4, l: 4, leafColor: 1, fruitColor: 2, trait1: 11, trait2: 0, generation: 1, cultivarName: "Moon Alpha",

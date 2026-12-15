@@ -33,14 +33,16 @@ contract PixelGroveGameTestnet is PixelGroveGameBase {
         emit RandomRequested(id, msg.sender, uint64(block.number));
     }
 
-    /// @notice Anyone can settle from 2 blocks after the request (testnet stand-in for Durian keeper)
+    /// @notice Anyone can settle from 2 blocks after the request (testnet stand-in for Durian keeper).
+    /// @dev Like Durian, a roll not settled within the 256-block blockhash window is dead: resolving it with a
+    ///      fixed rng would hand every pod buyer the same (Legendary) outcome for free.
     function settle(uint256 id) external {
         Req storage r = reqs[id];
         require(r.player != address(0) && !r.done, "bad id");
         require(block.number > r.atBlock + 1, "too early");
-        r.done = true;
         bytes32 h = blockhash(r.atBlock + 1);
-        uint256 rng = h == bytes32(0) ? 0 : uint256(keccak256(abi.encodePacked(h, id, r.player)));
-        _onRandomnessResolved(id, rng);
+        require(h != bytes32(0), "expired");
+        r.done = true;
+        _onRandomnessResolved(id, uint256(keccak256(abi.encodePacked(h, id, r.player))));
     }
 }

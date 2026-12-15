@@ -22,6 +22,19 @@ abstract contract PixelGroveGameBase {
 
     uint256 public constant MAX_CLAIM_PER_CALL = 5_000 ether;
 
+    // Self-reported harvest earnings are unverifiable on-chain, so claims are rate-limited per address.
+    // Tunable once the Block 4 economy is locked.
+    uint256 public constant CLAIM_WINDOW = 1 days;
+    uint256 public constant MAX_CLAIM_PER_WINDOW = 10_000 ether;
+    struct ClaimWindow {
+        uint64 start;
+        uint192 claimed;
+    }
+    mapping(address => ClaimWindow) public claimWindows;
+
+    // Cultivar names are stored forever and copied inside the Durian callback (CB_GAS = 300k).
+    uint256 public constant MAX_NAME_BYTES = 128;
+
     // First-Discoverer Cultivar Registry (discoveryKey => discoverer & permanent AI name)
     struct Discovery {
         address discoverer;
@@ -84,6 +97,15 @@ abstract contract PixelGroveGameBase {
     // -------------------------------------------------------------------------
     function claimHarvestCoins(uint256 amountWei) external {
         require(amountWei > 0 && amountWei <= MAX_CLAIM_PER_CALL, "invalid claim");
+
+        ClaimWindow storage w = claimWindows[msg.sender];
+        if (block.timestamp >= uint256(w.start) + CLAIM_WINDOW) {
+            w.start = uint64(block.timestamp);
+            w.claimed = 0;
+        }
+        require(uint256(w.claimed) + amountWei <= MAX_CLAIM_PER_WINDOW, "daily claim cap");
+        w.claimed += uint192(amountWei);
+
         groveToken.mint(msg.sender, amountWei);
         emit HarvestCoinsClaimed(msg.sender, amountWei);
     }
@@ -117,11 +139,11 @@ abstract contract PixelGroveGameBase {
         require(p.speciesCode <= 30 && p.tier <= 5, "bad species/tier");
         require(p.v <= 10 && p.b <= 10 && p.l <= 10, "bad genes");
         require(p.leafColor < 6 && p.fruitColor < 6, "bad colors");
+        require(bytes(p.cultivarName).length <= MAX_NAME_BYTES, "name too long");
 
         uint256 fee = mintFeeForTier(p.tier);
-        if (groveToken.balanceOf(msg.sender) >= fee) {
-            groveToken.burnFrom(msg.sender, fee);
-        }
+        require(groveToken.balanceOf(msg.sender) >= fee, "insufficient GROVE");
+        groveToken.burnFrom(msg.sender, fee);
 
         bytes32 dKey = keccak256(abi.encodePacked(p.speciesCode, p.trait1));
         if (discoveries[dKey].discoverer == address(0) && bytes(p.cultivarName).length > 0) {
@@ -174,11 +196,13 @@ abstract contract PixelGroveGameBase {
     // -------------------------------------------------------------------------
     function buyUsdtBooster(uint8 itemType) external payable returns (uint256 rollId) {
         if (itemType == 1) {
+            require(msg.value == 0, "no KUB for this item");
             usdt.safeTransferFrom(msg.sender, treasury, PRICE_STARLIT_WEATHER);
             emit UsdtBoosterPurchased(msg.sender, 1, PRICE_STARLIT_WEATHER, 0);
             return 0;
         }
         if (itemType == 2) {
+            require(msg.value == 0, "no KUB for this item");
             usdt.safeTransferFrom(msg.sender, treasury, PRICE_POT_UNLOCK);
             emit UsdtBoosterPurchased(msg.sender, 2, PRICE_POT_UNLOCK, 0);
             return 0;
@@ -227,6 +251,7 @@ abstract contract PixelGroveGameBase {
         string calldata childName
     ) external payable returns (uint256 rollId) {
         require(tokenA != tokenB, "same seed");
+        require(bytes(childName).length <= MAX_NAME_BYTES, "name too long");
         require(groveNft.ownerOf(tokenA) == msg.sender, "not owner A");
         require(groveNft.ownerOf(tokenB) == msg.sender, "not owner B");
 
