@@ -1,4 +1,4 @@
-// All tunable numbers live here (spec rev 2). Everything is an integer so the same maths matches the contract.
+// All tunable numbers live here (docs/PIXEL_GROVE_REQUIREMENTS.md, section 7). Everything is an integer so the same maths matches the contract.
 // "Seasonal" values may change per season; the rest are fixed by the spec. Values the contract hardcodes are
 // marked [chain]: changing them here makes the browser disagree with the chain.
 
@@ -12,7 +12,6 @@ export interface Params {
   geneNoiseSigmaMilli: number; // eps ~ N(0, 0.8) -> 800
   rarityWeights: readonly [number, number, number, number]; // [chain] common, rare, epic, legendary (the draw max is their sum)
   signatureWeightMul: number; // signature traits weigh x3
-  partLibrarySize: number; // signature part library for bred lines
   // Grow time
   growBaseSeconds: number; // 20 min
   growDepthMulNum: number; // 1.8 as 18/10
@@ -22,14 +21,24 @@ export interface Params {
   growXSigmaPpm: number; // LogNormal(0, 0.15)
   growXMinPpm: number; // 0.75
   growXMaxPpm: number; // 1.5
+  growthTonicPct: number; // Growth Tonic: grow time x0.8
   // Harvest
   fruitPerB: number; // 1 + floor(B/5)
-  /** Chance to climb each tier step, permille. Last entry = Legendary -> Mythic (Mythic odds are still being researched). */
+  /** Chance to climb each tier step, permille. [OPEN] lower Legendary/Mythic odds are proposed: change them here. */
   tierStepPermille: readonly [number, number, number, number, number];
-  /** Base price in coins per tier, Common..Mythic. Spec original: 5/12/40/150/600/2500. Default = Research Desk option B. */
+  /** Base price in coins per tier, Common..Mythic. */
   tierBasePrices: readonly [number, number, number, number, number, number];
   qualityBasePct: readonly [number, number, number, number, number]; // poor..iridium (sum 100)
   qualityStepPctPerL: number; // 4% per L
+  richCompostPct: number; // Rich Compost: +10% chance to step quality up
+  /** Best harvest window after ripening: max(20% of T, 180 min). Later = quality -1. */
+  harvestWindowPct: number;
+  harvestWindowMinSeconds: number;
+  affixPct: number; // chance per fruit for each trait's affix
+  luckyCharmAffixPct: number; // the same with Lucky Charm
+  comboPct: number; // chance per fruit for a pair affix when the plant has both traits
+  maxAffixes: number; // the highest bonuses are kept
+  affixCapPct: number; // cap on the total affix price bonus
   weightSigmaPpm: number; // LogNormal(0, 0.25)
   weightPctPerB: number; // +3% per B
   baseW0g: number; // 0.2 kg
@@ -39,9 +48,7 @@ export interface Params {
   /** Mutation chance in ppm: per fruit at harvest while that weather is active; rainbow = per event seen while growing. */
   mutationRatePpm: Readonly<Record<"wet" | "frozen" | "golden" | "starlit" | "rainbow", number>>;
   mutationBoostMul: number; // a boosting trait doubles the chance
-  // Economy (Research Desk price brief, 15 Dec 2026; adopted by the team)
-  /** Cap on the weight price factor W/W0, in percent (150 = x1.5). The weight itself is not capped. */
-  weightPriceCapPct: number;
+  // Economy (Research Desk price brief, 15 Dec 2026; Block 4 numbers are [OPEN])
   /** Most the merchant pays for one fruit. Fruit worth more can only go to auction (or the Codex trophy). */
   merchantCapCoins: number;
   /** Auction fee in percent of the sale price; the fee is burned (a coin sink). */
@@ -61,10 +68,10 @@ export interface Params {
   orderFruitCount: readonly [readonly [number, number], readonly [number, number], readonly [number, number]];
   /** Login streak rewards for days 1..7 (day 7 is the capstone). A week = 120 (Bloom Feed at 40), under 2 base harvests (~130). */
   streakRewards: readonly { coins: number; items: readonly string[] }[];
+  // Showcase fruit NFTs [LOCKED]. Minting is not built yet; whoever builds it must read these.
+  nftCapPerLinePerSeason: Readonly<Record<"mythic" | "legendary", number>>;
+  showcaseMintPerDay: number; // per player
 }
-
-/** Price table from the first spec draft (Block 2), kept for reference and for switching back. */
-export const SPEC_V1_TIER_PRICES = [5, 12, 40, 150, 600, 2500] as const;
 
 export const DEFAULT_PARAMS: Params = {
   pDiscPermille: 400,
@@ -75,7 +82,6 @@ export const DEFAULT_PARAMS: Params = {
   geneNoiseSigmaMilli: 800,
   rarityWeights: [60, 30, 9, 1],
   signatureWeightMul: 3,
-  partLibrarySize: 16,
   growBaseSeconds: 1200,
   growDepthMulNum: 18,
   growDepthMulDen: 10,
@@ -84,12 +90,20 @@ export const DEFAULT_PARAMS: Params = {
   growXSigmaPpm: 150000,
   growXMinPpm: 750000,
   growXMaxPpm: 1500000,
+  growthTonicPct: 80,
   fruitPerB: 5,
   tierStepPermille: [300, 300, 300, 300, 300],
-  /** Base price in coins per tier, Common..Mythic. Spec original: 5/12/40/150/600/2500. Default = Research Desk option B. */
-  tierBasePrices: [5, 12, 40, 200, 900, 1600],
+  tierBasePrices: [5, 12, 40, 150, 600, 2500],
   qualityBasePct: [38, 32, 19, 9, 2],
   qualityStepPctPerL: 4,
+  richCompostPct: 10,
+  harvestWindowPct: 20,
+  harvestWindowMinSeconds: 10800,
+  affixPct: 25,
+  luckyCharmAffixPct: 35,
+  comboPct: 10,
+  maxAffixes: 2,
+  affixCapPct: 150,
   weightSigmaPpm: 250000,
   weightPctPerB: 3,
   baseW0g: 200,
@@ -97,7 +111,6 @@ export const DEFAULT_PARAMS: Params = {
   bredSeedReturnPct: 10,
   mutationRatePpm: { wet: 150000, frozen: 100000, golden: 50000, starlit: 30000, rainbow: 50000 },
   mutationBoostMul: 2,
-  weightPriceCapPct: 150,
   merchantCapCoins: 16000,
   auctionFeePct: 5,
   codexTrophyCoins: 25000,
@@ -115,6 +128,8 @@ export const DEFAULT_PARAMS: Params = {
     { coins: 10, items: [] },
     { coins: 30, items: ["bloom_feed"] },
   ],
+  nftCapPerLinePerSeason: { mythic: 10, legendary: 50 },
+  showcaseMintPerDay: 1,
 };
 
 /** Highest accepted demo multiplier. */

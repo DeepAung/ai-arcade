@@ -15,7 +15,7 @@
 //   chain.listSeed / cancelListing / buyListing    seed market in USDT (reads: readListings in ./market)
 //   chain.claimPass(attestation)    record the server-attested Solana pass payment on KUB
 //   chain.rolls                     a RollSource for the game rules: breed/harvest return { rng, verdict },
-//                                   plant returns rngOf(seed.chain.rollId) for growSeconds
+//                                   plant returns rngOf(seed.chain.rollId), the reveal of growSeconds
 //   chain.txs                       tx log with phase, message and KubScan links (explorerTxUrl)
 //
 // Every action throws on failure (and logs it in chain.txs / chain.error). Nothing polls in the background:

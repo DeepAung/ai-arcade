@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { baseGrowSeconds, getDemoSpeed, getInitialDemoSpeed, growFactorFp, growRng, growSeconds, resolveDemoSpeed, type Seed } from "../index.ts";
+import { baseGrowSeconds, getDemoSpeed, getInitialDemoSpeed, growFactorFp, growSeconds, harvestWindowSeconds, resolveDemoSpeed, type Seed } from "../index.ts";
 import { near, rev, seedOf } from "./helpers.ts";
 
 const at = (depth: number, V = 5): Seed => ({ ...seedOf("apple"), depth, genes: { V, B: 5, L: 5 } });
@@ -62,16 +62,17 @@ test("resolveDemoSpeed: URL ?demo=N wins, then env, default 1, junk ignored", ()
   assert.equal(getDemoSpeed() >= 1, true); // Node: no window, env unset -> 1
 });
 
-test("growRng: seed roll + cycle, wrapping at 2^256; each cycle has its own countdown", () => {
-  const r = rev("grow-roll");
-  assert.equal(growRng(r, 0), r);
-  assert.equal(growRng(r, 2), r + 2n);
-  assert.equal(growRng((1n << 256n) - 1n, 1), 0n);
-  assert.throws(() => growRng(r, -1));
-  assert.throws(() => growRng(r, 1.5));
-  const deep: Seed = { ...seedOf("apple"), depth: 3 };
-  const times = [0, 1, 2].map((c) => growSeconds(deep, growRng(r, c)));
-  assert.ok(new Set(times).size > 1, `cycles differ: ${times}`);
+test("Growth Tonic makes grow time x0.8; other buffs do not touch it", () => {
+  const r = rev("tonic");
+  const plain = growSeconds(at(2), r);
+  near(growSeconds(at(2), r, 1, ["growth_tonic"]), plain * 0.8, 1, "tonic");
+  assert.equal(growSeconds(at(2), r, 1, ["bloom_feed", "rich_compost", "lucky_charm"]), plain);
+});
+
+test("best harvest window = max(20% of T, 180 min)", () => {
+  assert.equal(harvestWindowSeconds(30 * 60), 180 * 60);
+  assert.equal(harvestWindowSeconds(15 * 3600), 180 * 60);
+  assert.equal(harvestWindowSeconds(24 * 3600), 17_280);
 });
 
 test("getInitialDemoSpeed is render-safe: env only, ignores the URL", () => {

@@ -79,7 +79,7 @@ export function dailyOrders(day: number, daySeed: bigint = orderDaySeed(day), op
     const quality = weighted(daySeed, salt(D.ORDER, i, 2), params.orderQualityWeights);
     const count = between(daySeed, salt(D.ORDER, i, 3), params.orderFruitCount[tier]);
     const pct = between(daySeed, salt(D.ORDER, i, 4), params.orderRewardPct);
-    const merchantValue = count * fruitPrice(tier, quality, -1, 1, 1, params);
+    const merchantValue = count * fruitPrice(tier, quality, -1, 1, 1, 0, params);
     orders.push({
       id: `${day}-${i}`,
       day,

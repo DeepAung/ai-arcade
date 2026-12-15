@@ -5,6 +5,7 @@
 // or on a server from a price the client reports; recompute it from (r, plant) on the paying side.
 
 import { DEFAULT_PARAMS, type Params } from "./config.ts";
+import type { BuffId } from "./types.ts";
 
 /**
  * Seed shop prices in coins for the 8 base lines. Rev 2: base seeds are never used up, so this is a one-time
@@ -21,17 +22,12 @@ export const SEED_PRICES: Readonly<Record<string, number>> = {
   pine_berry: 20,
 };
 
-export type BuffId = "growth_tonic" | "bloom_feed" | "rich_compost" | "lucky_charm";
-
-/**
- * Buff items, bought with coins; prices are set from their marginal value.
- * `implemented: false` = the effect is not in the logic yet. The UI should hide or disable these until wired.
- */
-export const BUFFS: readonly { id: BuffId; name: string; price: number; effect: string; implemented: boolean }[] = [
-  { id: "growth_tonic", name: "Growth Tonic", price: 25, effect: "Grow time x0.8", implemented: false },
-  { id: "bloom_feed", name: "Bloom Feed", price: 40, effect: "+1 fruit per harvest", implemented: false },
-  { id: "rich_compost", name: "Rich Compost", price: 10, effect: "+10% chance to step quality up", implemented: false },
-  { id: "lucky_charm", name: "Lucky Charm", price: 15, effect: "Affix chance 25% -> 35%", implemented: false },
+/** Buff items, bought with coins (prices from their marginal value). One goes on a plant when it is planted and lasts until the pot is empty. */
+export const BUFFS: readonly { id: BuffId; name: string; price: number; effect: string }[] = [
+  { id: "growth_tonic", name: "Growth Tonic", price: 25, effect: "Grow time x0.8" },
+  { id: "bloom_feed", name: "Bloom Feed", price: 40, effect: "+1 fruit per harvest" },
+  { id: "rich_compost", name: "Rich Compost", price: 10, effect: "+10% chance to step quality up" },
+  { id: "lucky_charm", name: "Lucky Charm", price: 15, effect: "Affix chance 25% -> 35%" },
 ];
 
 export const BUFF_PRICES: Readonly<Record<BuffId, number>> = Object.fromEntries(BUFFS.map((b) => [b.id, b.price])) as Record<BuffId, number>;
@@ -60,8 +56,7 @@ export interface SellContext {
 }
 
 /**
- * Where a fruit worth `price` coins can be sold. Fruit up to the cap (16,000) sells whole to the merchant;
- * that covers an average-weight Mythic + Iridium up to B = 8 (B 9-10 goes to auction).
+ * Where a fruit worth `price` coins can be sold. Fruit up to the cap (16,000) sells whole to the merchant.
  */
 export function sellOptions(price: number, params: Params = DEFAULT_PARAMS, ctx: SellContext = {}): SellOptions {
   const over = price > params.merchantCapCoins;

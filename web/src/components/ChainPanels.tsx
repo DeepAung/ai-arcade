@@ -35,6 +35,7 @@ import {
 } from "@/lib/kub/kubClient";
 import type { ChainSeedEntry } from "@/lib/kub/grove";
 import type { GroveChain } from "@/lib/kub/useGroveChain";
+import { lineNameChoices } from "@/lib/lineNames";
 import { solscanTxUrl } from "@/lib/solana/pass";
 import { MarketPanel } from "./MarketPanel";
 import { SolanaPassPanel } from "./SolanaPassPanel";
@@ -566,7 +567,7 @@ export function GroveChainPanel({
   pushToast?: Toast;
 }) {
   const [pick, setPick] = useState<number[]>([]);
-  const [names, setNames] = useState<Record<string, string>>({});
+  const [names, setNames] = useState<Record<string, string[]>>({});
   const [lastHarvest, setLastHarvest] = useState<LastHarvest | null>(null);
   const [lastBreed, setLastBreed] = useState<{ tokenId: number; line: string; known: boolean; hash: string } | null>(null);
   const toast: Toast = pushToast ?? (() => {});
@@ -837,7 +838,8 @@ export function GroveChainPanel({
                   <div key={i} className="flex items-center justify-between gap-2">
                     <span>
                       Fruit {i + 1}: {f.weightG} g · {f.tier} · {f.quality}
-                      {f.mutation ? ` · ${f.mutation}` : ""} · {f.price} coins
+                      {f.mutation ? ` · ${f.mutation}` : ""}
+                      {f.affixes.length > 0 ? ` · ${f.affixes.join(", ")}` : ""} · {f.price} coins
                     </span>
                     {CLAIM_RECORD && beats && (
                       <button
@@ -866,28 +868,30 @@ export function GroveChainPanel({
       {chain.unnamedLines.length > 0 && (
         <SectionCard icon={<Sparkles className="h-4 w-4 text-violet-600" aria-hidden />} title="Name your new line">
           {chain.unnamedLines.map((l) => (
-            <form
-              key={l.id}
-              className="flex gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const name = (names[l.id] ?? "").trim();
-                if (!name) return;
-                void act(() => chain.nameLine(l.chainId!, name), () => toast("Line named", name, "rare"));
-              }}
-            >
-              <input
-                value={names[l.id] ?? ""}
-                onChange={(e) => setNames((n) => ({ ...n, [l.id]: e.target.value }))}
-                maxLength={28}
-                placeholder={`${l.id}: 1-14 characters`}
-                aria-label={`Name for ${l.id}`}
-                className="min-w-0 flex-1 rounded-[5px] border-2 border-ink/20 px-2 py-1 text-xs"
-              />
-              <button type="submit" disabled={busy || ![...(names[l.id] ?? "").trim()].length} className="btn btn-sm">
-                Name
-              </button>
-            </form>
+            <div key={l.id} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-ink-soft">{l.id}: pick one, it is permanent</span>
+              {names[l.id] ? (
+                names[l.id].map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => act(() => chain.nameLine(l.chainId!, name), () => toast("Line named", name, "rare"))}
+                    className="btn btn-sm btn-soft"
+                  >
+                    {name}
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => act(() => lineNameChoices(chain.registry, l), (choices) => setNames((n) => ({ ...n, [l.id]: choices })))}
+                  className="btn btn-sm"
+                >
+                  Suggest 3 names
+                </button>
+              )}
+            </div>
           ))}
         </SectionCard>
       )}

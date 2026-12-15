@@ -22,6 +22,7 @@ export type Rarity = "common" | "rare" | "epic" | "legendary";
 export type MutationId = "wet" | "frozen" | "golden" | "starlit" | "rainbow";
 export type WeatherMutationId = Exclude<MutationId, "rainbow">;
 export type TierId = "common" | "uncommon" | "rare" | "epic" | "legendary" | "mythic";
+export type BuffId = "growth_tonic" | "bloom_feed" | "rich_compost" | "lucky_charm";
 export type QualityId = "poor" | "normal" | "silver" | "gold" | "iridium";
 
 export interface TraitDef {
@@ -32,8 +33,9 @@ export interface TraitDef {
   cycles?: number;
   /** Mutation whose chance doubles when the plant has this trait. */
   mutationBoost?: MutationId;
-  /** Affix this trait unlocks (Affixes are OUT of today's slice; name kept for later). */
+  /** Affix this trait unlocks on its fruit, and its price bonus in percent. */
   affix: string;
+  affixPct: number;
 }
 
 export interface Genes {
@@ -97,13 +99,15 @@ export interface LineDef {
   soil?: string;
   /** Base fruit weight W0 in grams. */
   w0g: number;
-  /** Signature visual part 0..15 (bred lines; 0 for base lines). */
-  signaturePart?: number;
+  /** Index into SIGNATURE_PARTS (hash of the parent pair), null for base lines. */
+  signaturePart: number | null;
   /** On-chain line id (1..8 = base lines in data.ts order). */
   chainId?: number;
   discoverer?: string;
   /** Unix seconds. */
   discoveredAt?: number;
+  /** First Finder is reserved at the breed and confirmed by the finder's first harvest of the line. */
+  finderConfirmed?: boolean;
 }
 
 /** The discovered-line list (the chain's `lines`). Base lines plus every discovered line. */
@@ -145,6 +149,12 @@ export interface HarvestWeather {
   rainbow?: number;
 }
 
+/** What the player did for this harvest: the buffs on the plant, and whether it was picked after the best window. */
+export interface HarvestCare {
+  buffs?: readonly BuffId[];
+  late?: boolean;
+}
+
 export interface Fruit {
   /** Line of the plant that gave this fruit. */
   line: string;
@@ -152,6 +162,8 @@ export interface Fruit {
   quality: QualityId;
   weightG: number;
   mutation: MutationId | null;
+  /** Affix names, highest bonus first (at most 2). */
+  affixes: readonly string[];
   /** Coins, integer. */
   price: number;
 }
@@ -160,6 +172,6 @@ export interface HarvestResult {
   fruits: Fruit[];
   /** True when the chain mints a returned seed this cycle (bred plants only, 10%; never a starting seed). Mirrors HarvestResolved.seedReturned != 0. */
   seedReturned: boolean;
-  /** Total harvest cycles this plant gives (1-3). Plants from starting seeds: unlimited, see harvestsLeft(). */
+  /** Harvest cycles one planting gives (1-3). */
   cycles: number;
 }

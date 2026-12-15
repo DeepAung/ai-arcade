@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const spec = await import(path.join(here, "../../web/src/game/spec/index.ts"));
+const spec = await import(new URL("../../web/src/game/spec/index.ts", import.meta.url));
 const {
   BASE_LINES, TRAITS, D, baseRegistry, makeSeed, breed, registerLine, isKnownPair, harvest, normalFp, salt,
 } = spec;
@@ -71,7 +71,8 @@ for (let op = 0; op < OPS; op++) {
       w0g: res.newLine.w0g,
       part: res.newLine.signaturePart,
     };
-    registry = registerLine(registry, res.newLine);
+    // The chain hashes the pair's line ids into the signature part, so later breeds need this line's id.
+    registry = registerLine(registry, { ...res.newLine, chainId: id });
   }
 
   // Token id of pool slot i is i + 1 on chain (the test mints in this order and nothing else).

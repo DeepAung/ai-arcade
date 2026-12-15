@@ -1,4 +1,4 @@
-// Block 1: breeding (spec rev 2). Pure functions, no React, no I/O. Every random draw comes from the one uint256 `r`
+// Block 1: breeding (docs/PIXEL_GROVE_REQUIREMENTS.md, section 2). Pure functions, no React, no I/O. Every random draw comes from the one uint256 `r`
 // (see rng.ts for the salt of each draw). The chain (PixelGroveGameBase._applyBreed) settles a breed with the same
 // draws; this file mirrors it so the browser can preview, test, and verify. After a real breed, read the child
 // from the chain (seedFromChain / lineFromChain) instead of keeping genomes locally.
@@ -13,8 +13,9 @@
 // - Parent A/B is the call order of breed(seedA, seedB), exactly like the contract's draws. The recipe (line pair)
 //   is order free: sorted line ids.
 
+import { keccak256, toBeHex, toUtf8Bytes } from "ethers";
 import { DEFAULT_PARAMS, type Params } from "./config.ts";
-import { LOCI, LOCUS_COUNT, RARITY_ORDER, TRAITS } from "./data.ts";
+import { LOCI, LOCUS_COUNT, RARITY_ORDER, SIGNATURE_PARTS, TRAITS } from "./data.ts";
 import { D, floorDiv, noiseMilli, pickN, salt } from "./rng.ts";
 import type { AllelePair, BreedOutcome, BreedResult, BreedVerdict, Genes, LineDef, Look, Registry, Seed } from "./types.ts";
 
@@ -181,6 +182,18 @@ export function drawLineAlleles(la: LineDef, lb: LineDef, r: bigint, params: Par
   return out;
 }
 
+/**
+ * Signature part = hash(recipe key) % 8. Chain lines hash the contract's pairKey (min id << 16 | max id) as one
+ * 32-byte word, so both sides agree; offline lines have no chain id and hash the text key.
+ */
+export function signaturePartOf(la: LineDef, lb: LineDef): number {
+  const key =
+    la.chainId && lb.chainId
+      ? toBeHex((BigInt(Math.min(la.chainId, lb.chainId)) << 16n) | BigInt(Math.max(la.chainId, lb.chainId)), 32)
+      : toUtf8Bytes(recipeKey(la.id, lb.id));
+  return Number(BigInt(keccak256(key)) % BigInt(SIGNATURE_PARTS.length));
+}
+
 function createLine(a: Seed, b: Seed, r: bigint, id: string, registry: Registry, params: Params): LineDef {
   const la = lineOf(registry, a.line);
   const lb = lineOf(registry, b.line);
@@ -198,10 +211,10 @@ function createLine(a: Seed, b: Seed, r: bigint, id: string, registry: Registry,
     parents: a.line <= b.line ? [a.line, b.line] : [b.line, a.line],
     alleles: drawLineAlleles(la, lb, r, params),
     mu,
-    h2: floorDiv(la.h2 + lb.h2, 2),
+    h2: roundHalfUpDiv(la.h2 + lb.h2, 20) * 10, // mean of the parents, rounded to 2 decimals
     signatureTraits: sigA === sigB ? [sigA] : [sigA, sigB],
     w0g,
-    signaturePart: pickN(r, salt(D.LINE_PART, 0), params.partLibrarySize),
+    signaturePart: signaturePartOf(la, lb),
   };
 }
 

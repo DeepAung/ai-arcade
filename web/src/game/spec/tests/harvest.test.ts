@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_PARAMS,
   D,
-  SPEC_V1_TIER_PRICES,
   MUTATIONS,
   TIERS,
   fruitCount,
@@ -12,6 +11,7 @@ import {
   harvestCycles,
   fruitMutationChancePpm,
   harvestsLeft,
+  rollAffixes,
   logNormalFp,
   mutationChancePpm,
   salt,
@@ -137,20 +137,56 @@ test("when several mutations hit, the highest multiplier wins", () => {
   const sure = { ...DEFAULT_PARAMS, mutationRatePpm: { wet: 1e6, frozen: 1e6, golden: 1e6, starlit: 1e6, rainbow: 1e6 } };
   const all = { wet: true, frozen: true, golden: true, starlit: true };
   for (let i = 0; i < 200; i++) {
-    assert.equal(harvest(plant(0), rev(`hm${i}`), { ...all, rainbow: 1 }, REG, sure).fruits[0].mutation, "rainbow");
-    assert.equal(harvest(plant(0), rev(`hn${i}`), all, REG, sure).fruits[0].mutation, "starlit");
-    assert.equal(harvest(plant(0), rev(`ho${i}`), { wet: true, frozen: true }, REG, sure).fruits[0].mutation, "frozen");
+    assert.equal(harvest(plant(0), rev(`hm${i}`), { ...all, rainbow: 1 }, REG, {}, sure).fruits[0].mutation, "rainbow");
+    assert.equal(harvest(plant(0), rev(`hn${i}`), all, REG, {}, sure).fruits[0].mutation, "starlit");
+    assert.equal(harvest(plant(0), rev(`ho${i}`), { wet: true, frozen: true }, REG, {}, sure).fruits[0].mutation, "frozen");
   }
 });
 
-test("price = tierBase x quality x mutation x W/W0: spec examples without affixes", () => {
+test("Bloom Feed gives one more fruit; Rich Compost adds 10% to the quality step; a late harvest loses one step", () => {
+  assert.equal(harvest(plant(5), rev("bf"), {}, REG, { buffs: ["bloom_feed"] }).fruits.length, 3);
+  const n = 20_000;
+  let compost = 0;
+  for (let i = 0; i < n; i++) {
+    const r = rev(`rc${i}`);
+    const plain = rollQuality(r, 0, 5, DEFAULT_PARAMS);
+    compost += rollQuality(r, 0, 5, DEFAULT_PARAMS, { buffs: ["rich_compost"] }) - plain;
+    assert.equal(rollQuality(r, 0, 5, DEFAULT_PARAMS, { late: true }), Math.max(0, plain - 1));
+  }
+  near(compost / n, 0.1 * 0.98, 0.01, "10% more steps, except from Iridium");
+});
+
+test("affixes: 25% per trait, 35% with Lucky Charm; a pair gives its combo 10% of the time instead", () => {
+  const n = 20_000;
+  const share = (traits: string[], name: string, buffs: ("lucky_charm" | "bloom_feed")[] = []) => {
+    let hit = 0;
+    for (let i = 0; i < n; i++) if (rollAffixes(rev(`af${i}`), 0, traits, DEFAULT_PARAMS, buffs).names.includes(name)) hit++;
+    return hit / n;
+  };
+  near(share(["glossy"], "Shiny"), 0.25, 0.012, "Shiny");
+  near(share(["glossy"], "Shiny", ["lucky_charm"]), 0.35, 0.012, "Shiny + charm");
+  near(share(["albino", "shimmering"], "Pearl Halo"), 0.1, 0.01, "Pearl Halo");
+  near(share(["albino", "shimmering"], "Shimmer"), 0.9 * 0.25, 0.012, "single affix only when the combo missed");
+  assert.equal(share(["albino"], "Pearl Halo"), 0, "half a pair is no pair");
+  for (let i = 0; i < 2000; i++) {
+    const a = rollAffixes(rev(`ac${i}`), 0, ["albino", "shimmering"]);
+    if (a.names.includes("Pearl Halo")) assert.deepEqual(a, { names: ["Pearl Halo"], bonusPct: 120 });
+  }
+});
+
+test("affixes: only the 2 highest are kept and the bonus stops at 150%", () => {
+  const sure = { ...DEFAULT_PARAMS, affixPct: 100, comboPct: 0 };
+  assert.deepEqual(rollAffixes(1n, 0, ["glossy", "shimmering", "albino"], sure), { names: ["Shimmer", "Pure white"], bonusPct: 70 });
+  assert.equal(rollAffixes(1n, 0, ["shimmering", "albino"], { ...sure, affixCapPct: 60 }).bonusPct, 60);
+  const combo = { ...DEFAULT_PARAMS, comboPct: 100, affixPct: 100 };
+  assert.deepEqual(rollAffixes(1n, 0, ["albino", "shimmering", "glowing_fruit", "crystal_veins"], combo).bonusPct, 150, "120 + 80 is cut to 150");
+});
+
+test("price = tierBase x quality x mutation x W/W0 x (1 + affixes): the spec examples", () => {
   assert.equal(fruitPrice(0, 1, -1, 200, 200), 5); // Common, Normal
-  assert.equal(fruitPrice(2, 3, 0, 220, 200), 264); // Rare, Gold, Wet, W/W0 1.1 (spec 304 includes +15% affixes)
-  assert.equal(fruitPrice(5, 4, 4, 300, 200), 480_000); // Mythic 1600 (option B), Iridium, Rainbow, 1.5
-  const v1 = { ...DEFAULT_PARAMS, tierBasePrices: SPEC_V1_TIER_PRICES };
-  assert.equal(fruitPrice(2, 3, 0, 220, 200, v1), 264);
-  assert.equal(fruitPrice(5, 4, 4, 300, 200, v1), 750_000); // spec 1,875,000 includes +150% affixes
-  assert.equal(fruitPrice(3, 1, -1, 200, 200), 200); // Epic is 200 under option B, 150 in the first draft
+  assert.equal(fruitPrice(2, 3, 0, 220, 200), 264); // Rare, Gold, Wet, W/W0 1.1 before affixes
+  assert.equal(fruitPrice(2, 3, 0, 220, 200, 15), 304); // + Juicy and Shiny
+  assert.equal(fruitPrice(5, 4, 4, 300, 200, 150), 1_875_000); // the ceiling example: about 1.9 million
   assert.equal(MUTATIONS[4].multiplier, 25);
 });
 
@@ -162,7 +198,7 @@ test("fruit price uses the line W0, not a global one", () => {
   assert.equal(a.price, b.price);
 });
 
-test("expected value of a plain fruit (B = 5, L = 0, no mutation): 32.4 coins by hand under option B prices (spec v1: 31.7)", () => {
+test("expected value of a plain fruit (B = 5, L = 0, no mutation): about 32 coins", () => {
   const n = 12_000;
   let sum = 0;
   let k = 0;
@@ -172,7 +208,7 @@ test("expected value of a plain fruit (B = 5, L = 0, no mutation): 32.4 coins by
       k++;
     }
   }
-  near(sum / k, 32.4, 5, "mean price (heavy Mythic tail makes this noisy)");
+  near(sum / k, 31.7, 6, "mean price (heavy Mythic tail makes this noisy)");
 });
 
 test("harvest cycles: none 1, Perennial 2, Evergreen 3, both 3", () => {

@@ -1,4 +1,4 @@
-// Local grove: the browser game on spec rev 2 rules. Pure functions over one immutable GroveState, so the
+// Local grove: the browser game on the rules of docs/PIXEL_GROVE_REQUIREMENTS.md. Pure functions over one immutable GroveState, so the
 // components only call them. Rules, odds and prices come from ./spec; nothing is re-derived here.
 //
 // The one seam to the chain is RollSource. The demo rolls a local 256-bit number; the chain layer (web/src/lib/kub)
@@ -6,22 +6,26 @@
 // recompute exactly what the contract settled.
 
 import {
+  BUFF_PRICES,
   DEFAULT_PARAMS,
   LOCI,
+  SIGNATURE_PARTS,
   baseRegistry,
   breed,
   expressLine,
   harvest,
   harvestCycles,
+  harvestWindowSeconds,
   isSeedConsumed,
   makeSeed,
   registerLine,
   seedPrice,
   sellOptions,
-  growRng,
+  signaturePartOf,
   growSeconds,
   type BreedResult,
   type BreedVerdict,
+  type BuffId,
   type Fruit,
   type LineDef,
   type Registry,
@@ -50,10 +54,12 @@ export interface OwnedSeed {
 export interface PlantPot {
   /** The seed that was planted. A starting seed also stays in the bag (it is never used up). */
   seed: Seed;
-  /** Hex reveal the countdown is computed from: growSeconds(seed, growRng(growRoll, cycle)). */
+  /** Hex reveal the countdown is computed from: growSeconds(seed, growRoll). Every round takes the same T. */
   growRoll: string;
-  /** Harvest cycles already used (bred plants 1-3; starting seeds always 0, like the chain). */
+  /** Harvest rounds already used by this planting (0, 1, 2). */
   cycle: number;
+  /** Buffs put on the plant; they last until the pot is empty. */
+  buffs: BuffId[];
   plantedAt: number;
   readyAt: number;
   /** Rainbow events seen while this cycle was growing (5% each at harvest). */
@@ -71,13 +77,15 @@ export interface BasketFruit extends Fruit {
 }
 
 export interface GroveState {
-  v: 2;
+  v: 3;
   /** Every line the grove knows: the 8 base lines plus each discovered one, with its name. */
   registry: Registry;
   seeds: OwnedSeed[];
   pots: Pot[];
   fruits: BasketFruit[];
   coins: number;
+  /** Buff items in the bag. */
+  buffs: Record<BuffId, number>;
   totalHarvests: number;
   totalBreeds: number;
   heaviestG: number;
@@ -92,15 +100,18 @@ export interface GroveState {
   solanaTxHistory: { sig: string; label: string; timestamp: number }[];
 }
 
+const NO_BUFFS: Record<BuffId, number> = { growth_tonic: 0, bloom_feed: 0, rich_compost: 0, lucky_charm: 0 };
+
 export function createGrove(now = Date.now()): GroveState {
   const registry = baseRegistry();
   return {
-    v: 2,
+    v: 3,
     registry,
     seeds: STARTER_LINES.map((id, i) => ({ id: i + 1, seed: makeSeed(registry.lines[id]) })),
     pots: POT_COSTS.map((cost, id) => ({ id, unlocked: cost === 0, plant: null })),
     fruits: [],
     coins: START_COINS,
+    buffs: { ...NO_BUFFS },
     totalHarvests: 0,
     totalBreeds: 0,
     heaviestG: 0,
@@ -114,11 +125,44 @@ export function createGrove(now = Date.now()): GroveState {
   };
 }
 
+/**
+ * A v2 save on the current tables. Teal moved from fruit colour 6 to the end (11), the signature part became a hash
+ * of the parent pair, and base lines come from the spec again. Everything the player owns stays.
+ */
+function migrateV2(g: GroveState): GroveState {
+  const color = (i: number) => (i === 6 ? 11 : i > 6 ? i - 1 : i);
+  const old = g.registry.lines;
+  const bred = Object.values(old).filter((l) => !l.isBase && l.parents);
+  return {
+    ...g,
+    v: 3,
+    registry: {
+      lines: {
+        ...baseRegistry().lines,
+        ...Object.fromEntries(
+          bred.map((l) => [
+            l.id,
+            {
+              ...l,
+              alleles: l.alleles.map(([a, b], locus) => (LOCI[locus].id === "fruitColor" ? [color(a), color(b)] as const : [a, b] as const)),
+              signaturePart: signaturePartOf(old[l.parents![0]], old[l.parents![1]]),
+            },
+          ]),
+        ),
+      },
+    },
+    buffs: { ...NO_BUFFS },
+    pots: g.pots.map((p) => (p.plant ? { ...p, plant: { ...p.plant, buffs: [] } } : p)),
+    fruits: g.fruits.map((f) => ({ ...f, affixes: [] })),
+  };
+}
+
 /** A saved grove, or null when there is none, it is from another rules version, or it names a line the registry lost. */
 export function loadGrove(raw: string | null): GroveState | null {
   try {
-    const parsed = raw ? (JSON.parse(raw) as GroveState) : null;
-    if (!parsed || parsed.v !== 2 || !parsed.registry?.lines || !Array.isArray(parsed.pots) || !Array.isArray(parsed.seeds) || !Array.isArray(parsed.fruits)) return null;
+    const saved = raw ? (JSON.parse(raw) as Omit<GroveState, "v"> & { v: number }) : null;
+    const parsed = saved?.v === 2 ? migrateV2(saved as GroveState) : (saved as GroveState | null);
+    if (!parsed || parsed.v !== 3 || !parsed.registry?.lines || !Array.isArray(parsed.pots) || !Array.isArray(parsed.seeds) || !Array.isArray(parsed.fruits)) return null;
     const lines = [
       ...parsed.seeds.map((s) => s.seed.line),
       ...parsed.pots.flatMap((p) => (p.plant ? [p.plant.seed.line] : [])),
@@ -158,25 +202,27 @@ const hex = (r: bigint) => "0x" + r.toString(16);
 const replacePot = (state: GroveState, potId: number, plant: PlantPot | null): Pot[] =>
   state.pots.map((p) => (p.id === potId ? { ...p, plant } : p));
 
-function newPlant(seed: Seed, growRoll: string, cycle: number, demoSpeed: number, now: number): PlantPot {
-  const plant: PlantPot = { seed, growRoll, cycle, plantedAt: now, readyAt: 0, rainbow: 0 };
-  plant.readyAt = now + growSeconds(seed, growRng(BigInt(growRoll), cycle), demoSpeed) * 1000;
-  return plant;
+function newPlant(seed: Seed, growRoll: string, cycle: number, buffs: BuffId[], demoSpeed: number, now: number): PlantPot {
+  const readyAt = now + growSeconds(seed, BigInt(growRoll), demoSpeed, buffs) * 1000;
+  return { seed, growRoll, cycle, buffs, plantedAt: now, readyAt, rainbow: 0 };
 }
 
-/** True while a bred plant still has a cycle left after the one it is on. */
-const growsAgain = (plant: PlantPot): boolean =>
-  !isSeedConsumed(plant.seed) || harvestCycles(plant.seed.traits) - plant.cycle > 1;
+/** End of the best harvest window: picked later, every fruit loses one quality step. The 180 min floor is real time, also in demo speed. */
+export const bestUntil = (plant: PlantPot): number => plant.readyAt + harvestWindowSeconds((plant.readyAt - plant.plantedAt) / 1000) * 1000;
 
-/** Plants a seed. A starting seed stays in the bag; a bred seed becomes the plant and is used up with it. */
-export function plantSeed(state: GroveState, seedId: number, potId: number, growRoll: bigint, demoSpeed: number, now: number): GroveState {
+/** Plants a seed, with any buffs from the bag (one of each). A starting seed stays in the bag; a bred seed is used up. */
+export function plantSeed(state: GroveState, seedId: number, potId: number, growRoll: bigint, demoSpeed: number, now: number, buffs: readonly BuffId[] = []): GroveState {
   const owned = state.seeds.find((s) => s.id === seedId);
   const pot = state.pots.find((p) => p.id === potId);
-  if (!owned || !pot || !pot.unlocked || pot.plant) return state;
+  const picked = [...new Set(buffs)];
+  if (!owned || !pot || !pot.unlocked || pot.plant || picked.some((id) => state.buffs[id] < 1)) return state;
+  const left = { ...state.buffs };
+  for (const id of picked) left[id]--;
   return {
     ...state,
+    buffs: left,
     seeds: isSeedConsumed(owned.seed) ? state.seeds.filter((s) => s.id !== seedId) : state.seeds,
-    pots: replacePot(state, potId, newPlant(owned.seed, hex(growRoll), 0, demoSpeed, now)),
+    pots: replacePot(state, potId, newPlant(owned.seed, hex(growRoll), 0, picked, demoSpeed, now)),
   };
 }
 
@@ -233,11 +279,19 @@ const clip = (name: string): string => {
   return (space > 3 ? cut.slice(0, space) : cut).trim();
 };
 
-/** Names a line (the discoverer picks one of the suggestions or types one). Long names are clipped to 14 characters. */
+// shortcut: a short word list, not a moderation service; grow it or use one before names are public to everyone.
+const BLOCKED_NAMES =
+  /\b(ass|cum|tits?|sex|rape|dick|cock|nazi)\b|fuck|shit|bitch|cunt|nigg|faggot|porn|whore|slut|coca.?cola|pepsi|nike|adidas|disney|pok[eé]mon|pikachu|nintendo|mario|zelda|minecraft|roblox|stardew|starbucks|marvel|lego|tesla|google/i;
+
+/** A line name must be free (ignoring case, like the chain), clean, and not a brand. */
+const nameAllowed = (registry: Registry, name: string): boolean =>
+  name.length > 0 && !BLOCKED_NAMES.test(name) && !Object.values(registry.lines).some((l) => l.name.toLowerCase() === name.toLowerCase());
+
+/** Names a line, once and for good. Unchanged state = refused (already named, taken or blocked). Clipped to 14 characters. */
 export function nameLine(state: GroveState, lineId: string, name: string): GroveState {
   const line = state.registry.lines[lineId];
   const clean = clip(name);
-  if (!line || !clean) return state;
+  if (!line || line.name !== line.id || !nameAllowed(state.registry, clean)) return state;
   return { ...state, registry: { lines: { ...state.registry.lines, [lineId]: { ...line, name: clean } } } };
 }
 
@@ -247,23 +301,30 @@ export function lineName(registry: Registry, lineId: string): string {
   return line?.name || lineId;
 }
 
-/** 3 short names for a new line, from its locked looks and its parents (used when the AI route has no answer). */
-export function suggestLineNames(line: LineDef): string[] {
-  const [tree, leaf, shape, color] = expressLine(line);
-  const word = (locus: number, allele: number) => LOCI[locus].alleles[allele].name;
-  const shapeWord = word(2, shape.allele);
-  const a = line.parents?.[0] ?? "Grove";
-  const b = line.parents?.[1] ?? "Grove";
-  const out = [`${word(3, color.allele)} ${shapeWord}`, `${word(1, leaf.allele)} ${word(0, tree.allele)}`, `${word(3, color.allele)} ${a} ${b}`]
-    .map(clip)
-    .filter((n) => n.length > 0);
-  return [...new Set(out)].slice(0, 3);
+/**
+ * The 3 names the discoverer picks from: the AI's ideas first, then names built from the line's locked looks, its
+ * signature part and its parents. Taken and blocked names are dropped; always returns 3.
+ */
+export function suggestLineNames(registry: Registry, line: LineDef, ai: readonly string[] = []): string[] {
+  const [tree, leaf, shape, color] = expressLine(line).map((look, locus) => LOCI[locus].alleles[look.allele].name);
+  const [a, b] = (line.parents ?? []).map((id) => lineName(registry, id));
+  const ideas = [...ai, `${color} ${shape}`, `${leaf} ${tree}`, SIGNATURE_PARTS[line.signaturePart ?? 0], `${color} ${a}`, `${leaf} ${b}`];
+  const out: string[] = [];
+  for (let n = 0; out.length < 3; n++) {
+    const name = clip(ideas[n] ?? `Grove ${n}`);
+    if (nameAllowed(registry, name) && !out.some((x) => x.toLowerCase() === name.toLowerCase())) out.push(name);
+  }
+  return out;
 }
 
 export interface HarvestDone {
   state: GroveState;
   fruits: BasketFruit[];
   seedReturned: boolean;
+  /** Picked after the best window: every fruit lost one quality step. */
+  late: boolean;
+  /** The line whose First Finder this harvest confirmed, or null. */
+  confirmedLine: string | null;
 }
 
 /** Harvests one cycle when the plant is ready. Weather mutations roll per fruit from the weather active now. */
@@ -272,17 +333,21 @@ export function harvestPot(state: GroveState, potId: number, rng: bigint, demoSp
   const plant = pot?.plant;
   if (!plant || now < plant.readyAt) return null;
   const w = state.weather;
+  const late = now > bestUntil(plant);
   const result = harvest(
     plant.seed,
     rng,
     { wet: w === "Rain", frozen: w === "Snow", golden: w === "Golden", starlit: w === "Meteor", rainbow: plant.rainbow },
     state.registry,
+    { buffs: plant.buffs, late },
   );
   const fruits = result.fruits.map((f, i) => ({ ...f, id: state.nextId + i }));
   const heaviest = fruits.reduce((best, f) => (f.weightG > best.weightG ? f : best), { weightG: state.heaviestG, line: "" });
-  const consumed = isSeedConsumed(plant.seed);
-  // A starting seed grows again from cycle 0; a bred plant continues with its next cycle until they run out.
-  const next = growsAgain(plant) ? newPlant(plant.seed, plant.growRoll, consumed ? plant.cycle + 1 : 0, demoSpeed, now) : null;
+  // Every plant gives 1-3 rounds by its traits, then the pot is empty (a starting seed is still in the bag).
+  const next = plant.cycle + 1 < harvestCycles(plant.seed.traits) ? newPlant(plant.seed, plant.growRoll, plant.cycle + 1, plant.buffs, demoSpeed, now) : null;
+  // First Finder is reserved at the breed and confirmed by the first harvest of the line.
+  const line = state.registry.lines[plant.seed.line];
+  const confirmedLine = line.isBase || line.finderConfirmed ? null : line.id;
   let seeds = state.seeds;
   let nextId = state.nextId + fruits.length;
   if (result.seedReturned) {
@@ -293,8 +358,11 @@ export function harvestPot(state: GroveState, potId: number, rng: bigint, demoSp
   return {
     fruits,
     seedReturned: result.seedReturned,
+    late,
+    confirmedLine,
     state: {
       ...state,
+      registry: confirmedLine ? { lines: { ...state.registry.lines, [line.id]: { ...line, finderConfirmed: true } } } : state.registry,
       seeds,
       nextId,
       fruits: [...fruits, ...state.fruits].slice(0, 60),
@@ -354,6 +422,13 @@ export function buyStarter(state: GroveState, lineId: string): GroveState {
   const line = state.registry.lines[lineId];
   if (price === null || !line || state.coins < price) return state;
   return { ...state, coins: state.coins - price, seeds: [...state.seeds, { id: state.nextId, seed: makeSeed(line) }], nextId: state.nextId + 1 };
+}
+
+/** Buys one buff item. */
+export function buyBuff(state: GroveState, id: BuffId): GroveState {
+  const price = BUFF_PRICES[id];
+  if (state.coins < price) return state;
+  return { ...state, coins: state.coins - price, buffs: { ...state.buffs, [id]: state.buffs[id] + 1 } };
 }
 
 /** What the merchant pays for a fruit: the price under the cap, else nothing (auction or Codex trophy only). */
