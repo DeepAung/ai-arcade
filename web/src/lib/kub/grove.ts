@@ -186,6 +186,11 @@ export interface Balances {
   usdtRaw: bigint;
 }
 
+/** 2 decimals, but dust under 0.01 keeps 4 so a small swap does not show as "0.00". */
+function fmtUsdt(n: number): string {
+  return n > 0 && n < 0.01 ? n.toFixed(4) : n.toFixed(2);
+}
+
 export async function readBalances(owner: string): Promise<Balances> {
   const pub = getReadProvider();
   const [kubWei, usdtRaw] = await Promise.all([
@@ -194,7 +199,7 @@ export async function readBalances(owner: string): Promise<Balances> {
   ]);
   return {
     kub: Number(formatUnits(kubWei, 18)).toFixed(4),
-    usdt: Number(formatUnits(usdtRaw, 6)).toFixed(2),
+    usdt: fmtUsdt(Number(formatUnits(usdtRaw, 6))),
     usdtRaw,
   };
 }
