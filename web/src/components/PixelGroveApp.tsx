@@ -516,15 +516,15 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
     }
   };
 
-  const handleConnectSolana = async () => {
+  const handleConnectSolana = async (walletName?: string) => {
     try {
-      setBusyMsg("Connecting Phantom / Solflare...");
-      const conn = await connectSolanaWallet();
+      setBusyMsg(`Connecting ${walletName ?? "Solana wallet"}...`);
+      const conn = await connectSolanaWallet(walletName);
       setSolanaAddress(conn.address);
       setSolanaBalance(conn.balanceSol);
       pushToast("Solana Connected", `${conn.walletName} (${conn.balanceSol} SOL)`, "chain");
     } catch (e) {
-      pushToast("Solana Wallet Error", e instanceof Error ? e.message : "Install Phantom", "warn");
+      pushToast("Solana Wallet Error", e instanceof Error ? e.message : "Connection rejected", "warn");
     } finally {
       setBusyMsg("");
     }
@@ -1123,36 +1123,20 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                 {/* WALLET: KUB and Solana */}
                 {panelTab === "wallet" && (
                   <ChainHubPanel
-                    state={{
-                      seeds: [],
-                      unclaimedOnChainCoins: grove.unclaimedOnChainCoins,
-                      kubTxHistory: grove.kubTxHistory,
-                      solanaTxHistory: grove.solanaTxHistory,
-                    }}
-                    kubProvider={kubProvider}
+                    state={{ kubTxHistory: grove.kubTxHistory, solanaTxHistory: grove.solanaTxHistory }}
                     kubAddress={kubAddress}
                     kubWalletName={kubWalletName}
                     balances={kubBalances}
                     solanaAddress={solanaAddress}
                     solanaBalance={solanaBalance}
                     busyMsg={busyMsg}
-                    setBusyMsg={setBusyMsg}
                     onConnectKub={handleConnectKub}
                     onConnectKubWC={handleConnectKubWC}
                     onConnectSolana={handleConnectSolana}
                     onRefreshBalances={() => refreshKubBalances()}
-                    onClaimedGrove={(hash) => {
-                      handleAddKubTx(hash, "Claim GROVE Harvest Coins");
-                      setGrove((prev) => ({ ...prev, unclaimedOnChainCoins: 0 }));
-                    }}
                     // Old-format heritage minting is gone; the panel keeps the prop optional.
                     onMintedSeed={() => {}}
-                    onAddSeedFromChain={handleAddSeedFromChain}
-                    onSolanaSummoned={(sig) => {
-                      handleAddSolanaTx(sig, "Summon: meteor shower");
-                      handleWeather("Meteor");
-                    }}
-                    onAddKubTx={handleAddKubTx}
+                    onSummonPassWeather={() => handleWeather("Rainbow")}
                     onAddSolanaTx={handleAddSolanaTx}
                     pushToast={pushToast}
                     chain={groveChain}

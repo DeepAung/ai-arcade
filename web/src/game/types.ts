@@ -154,7 +154,6 @@ export interface HarvestToast {
 
 export interface GameState {
   coins: number;
-  unclaimedOnChainCoins: number;
   totalHarvests: number;
   totalSplices: number;
   arcadeMode: boolean; // true = fast 4-18s demo timers; false = spec timers

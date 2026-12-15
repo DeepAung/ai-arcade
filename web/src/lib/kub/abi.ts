@@ -1,5 +1,5 @@
-// ABI fragments of the rev 2 game contract (contracts/contracts/PixelGroveGameBase.sol on branch `contract`)
-// and PixelGroveNFT. Hand-written human-readable ABI: only what the web app calls.
+// ABI fragments of the rev 2 game contract (contracts/contracts/PixelGroveGameBase.sol), PixelGroveNFT,
+// PixelGroveMarket and SolanaGreenhousePass. Hand-written human-readable ABI: only what the web app calls.
 //
 // Calls that may still change on the contract side are isolated below (CLAIM_RECORD). A signature change is a
 // one-line edit there; nothing else in the app hard-codes their arguments.
@@ -17,9 +17,6 @@ export const GAME_ABI = [
   "function harvest(uint256 seedId) payable returns (uint256 rollId)",
   "function nameLine(uint16 lineId, string name)",
   "function buyUsdtBooster(uint8 itemType) payable returns (uint256 rollId)",
-  "function claimHarvestCoins(uint256 amountWei)",
-  "function claimSolanaSunberry(string solanaTxSig) returns (uint256 tokenId)",
-  "function stampSolanaPassport(uint256 tokenId, string solanaTxSig)",
   ...(CLAIM_RECORD ? [CLAIM_RECORD] : []),
   // Testnet stand-in only: anyone settles a roll 2..256 blocks after the request
   "function settle(uint256 id)",
@@ -45,8 +42,6 @@ export const GAME_ABI = [
   "event LineNamed(uint16 indexed lineId, address indexed by, string name)",
   "event RecordBroken(uint16 indexed lineId, address indexed owner, uint32 weightG, uint64 rollId, uint8 fruit, uint32 previousWeightG)",
   "event UsdtBoosterPurchased(address indexed player, uint8 itemType, uint256 usdtAmount, uint256 rollId)",
-  "event HarvestCoinsClaimed(address indexed player, uint256 amount)",
-  "event SolanaSunberryClaimed(address indexed player, uint256 tokenId, string solanaTxSig)",
 ] as const;
 
 export const NFT_ABI = [
@@ -54,7 +49,9 @@ export const NFT_ABI = [
   "function ownerOf(uint256 tokenId) view returns (address)",
   "function exists(uint256 tokenId) view returns (bool)",
   "function getSeedHistoryIds(address owner) view returns (uint256[])",
-  "function getSeed(uint256 tokenId) view returns (tuple(uint16 line, uint8 v, uint8 b, uint8 l, uint8 trait1, uint8 trait2, uint8 harvestsUsed, uint32 parentA, uint32 parentB, uint32 cloneOf, uint64 rollId, address breeder, string solanaPassport))",
+  "function getSeed(uint256 tokenId) view returns (tuple(uint16 line, uint8 v, uint8 b, uint8 l, uint8 trait1, uint8 trait2, uint8 harvestsUsed, uint32 parentA, uint32 parentB, uint32 cloneOf, uint64 rollId, address breeder))",
+  "function isApprovedForAll(address owner, address operator) view returns (bool)",
+  "function setApprovalForAll(address operator, bool approved)",
   "event SeedMinted(uint256 indexed tokenId, address indexed breeder, uint16 line)",
 ] as const;
 
@@ -67,6 +64,30 @@ export const ERC20_ABI = [
   "function approve(address spender, uint256 amount)",
   "function faucet(uint256 amount)", // MockUSDT on testnet only
 ] as const;
+
+/** Player-to-player seed market: bred seeds for USDT (escrow, 5% fee to the treasury). */
+export const MARKET_ABI = [
+  "function FEE_PCT() view returns (uint256)",
+  "function listingCount() view returns (uint256)",
+  "function listings(uint256 offset, uint256 limit) view returns (tuple(uint256 tokenId, address seller, uint256 price)[])",
+  "function list(uint256 tokenId, uint256 price)",
+  "function cancel(uint256 tokenId)",
+  "function buy(uint256 tokenId, uint256 price)",
+] as const;
+
+/** Solana Greenhouse Pass: a SOL payment attested by the server, recorded for the KUB address. */
+export const SOLANA_PASS_ABI = [
+  "function hasPass(address player) view returns (bool)",
+  "function passOf(address player) view returns (bytes32 solanaPayer, uint64 claimedAt, string solanaTx)",
+  "function claim(string solanaTx, bytes32 solanaPayer, uint256 deadline, bytes attestation)",
+] as const;
+
+/** Wrapped KUB (KAP20, returns bool) and the KKUB -> KUB Unwrapper (KKUB.withdraw itself needs Bitkub KYC). */
+export const KKUB_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+  "function approve(address spender, uint256 amount) returns (bool)",
+] as const;
+export const KKUB_UNWRAPPER_ABI = ["function withdraw(uint256 amount)"] as const;
 
 export const MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11";
 export const MULTICALL3_ABI = [

@@ -4,11 +4,9 @@ import React, { useEffect, useState } from "react";
 import type { BrowserProvider } from "ethers";
 import {
   ArrowRightLeft,
-  Coins,
   ExternalLink,
   Loader2,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Sprout,
   Wallet,
@@ -27,21 +25,19 @@ import {
 import type { KubBalances } from "@/lib/kub/kubClient";
 import {
   quoteKubToUsdt,
+  quoteUsdtToKub,
   txBuyUsdtBooster,
-  txClaimGroveCoins,
-  txClaimSolanaSunberryOnKub,
   txFaucetTestUsdt,
-  txStampSolanaPassportOnKub,
   txSwapKubToUsdt,
+  txSwapUsdtToKub,
 } from "@/lib/kub/kubClient";
 import type { ChainSeedEntry } from "@/lib/kub/grove";
 import type { GroveChain } from "@/lib/kub/useGroveChain";
-import {
-  SOLANA_CLUSTER,
-  solscanTxUrl,
-  txSolanaStampPassport,
-  txSolanaSummonSunberry,
-} from "@/lib/solana/solanaClient";
+import { solscanTxUrl } from "@/lib/solana/pass";
+import { MarketPanel } from "./MarketPanel";
+import { SolanaPassPanel } from "./SolanaPassPanel";
+
+type SwapDir = "kubToUsdt" | "usdtToKub";
 
 interface UsdtShopPanelProps {
   kubProvider: BrowserProvider | null;
@@ -72,27 +68,28 @@ export function UsdtShopPanel({
   onAddSeedFromChain,
   pushToast,
 }: UsdtShopPanelProps) {
-  const [swapKub, setSwapKub] = useState("0.5");
-  const [quotedUsdt, setQuotedUsdt] = useState<string>("");
+  const [dir, setDir] = useState<SwapDir>("kubToUsdt");
+  const [amount, setAmount] = useState("0.5");
+  const [quote, setQuote] = useState("");
+  const inSym = dir === "kubToUsdt" ? "KUB" : "USDT";
+  const outSym = dir === "kubToUsdt" ? "USDT" : "KUB";
 
   useEffect(() => {
+    if (!IS_MAINNET) return; // the KKUB/USDT pool exists on mainnet only
     let active = true;
-    const n = Number(swapKub);
+    const n = Number(amount);
     if (!Number.isFinite(n) || n <= 0) {
-      setQuotedUsdt("");
+      setQuote("");
       return;
     }
-    quoteKubToUsdt(swapKub)
-      .then((q) => {
-        if (active) setQuotedUsdt(q);
-      })
-      .catch(() => {
-        if (active) setQuotedUsdt("");
-      });
+    (dir === "kubToUsdt" ? quoteKubToUsdt(amount) : quoteUsdtToKub(amount)).then(
+      (q) => active && setQuote(q),
+      () => active && setQuote(""),
+    );
     return () => {
       active = false;
     };
-  }, [swapKub]);
+  }, [amount, dir]);
 
   const handleFaucet = async () => {
     if (!kubProvider) return onConnectKub();
@@ -112,13 +109,25 @@ export function UsdtShopPanel({
   const handleSwap = async () => {
     if (!kubProvider) return onConnectKub();
     try {
-      setBusyMsg(`Swapping ${swapKub} KUB → USDT on KUBLERX...`);
-      const hash = await txSwapKubToUsdt(kubProvider, swapKub);
-      onAddKubTx(hash, `KUBLERX Swap ${swapKub} KUB → USDT`);
+      if (dir === "kubToUsdt") {
+        setBusyMsg(`Swapping ${amount} KUB → USDT on KUBLERX...`);
+        const hash = await txSwapKubToUsdt(kubProvider, amount);
+        onAddKubTx(hash, `KUBLERX swap ${amount} KUB → USDT`);
+        pushToast("Swap confirmed", "USDT added to your wallet.", "chain");
+      } else {
+        const res = await txSwapUsdtToKub(kubProvider, amount, setBusyMsg);
+        res.hashes.forEach((h, i) => onAddKubTx(h, i === 0 ? `KUBLERX swap ${amount} USDT → KKUB` : "Unwrap KKUB → KUB"));
+        pushToast(
+          "Swap confirmed",
+          res.unwrapped
+            ? `${Number(res.kkubOut).toFixed(4)} KUB added to your wallet.`
+            : `Your wallet cannot take KUB from the unwrapper (smart account), so you hold ${Number(res.kkubOut).toFixed(4)} KKUB (1:1 KUB).`,
+          "chain",
+        );
+      }
       await onRefreshBalances();
-      pushToast("KUBLERX Swap Confirmed!", "USDT added to your wallet.", "chain");
     } catch (e) {
-      pushToast("Swap Failed", e instanceof Error ? e.message : "Tx rejected", "warn");
+      pushToast("Swap failed", e instanceof Error ? e.message : "Tx rejected", "warn");
     } finally {
       setBusyMsg("");
     }
@@ -208,20 +217,32 @@ export function UsdtShopPanel({
         {IS_MAINNET ? (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1 font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setDir(dir === "kubToUsdt" ? "usdtToKub" : "kubToUsdt");
+                  setQuote("");
+                }}
+                className="flex items-center gap-1 font-bold"
+                title="Flip direction"
+              >
                 <ArrowRightLeft className="h-3.5 w-3.5 text-forest" aria-hidden />
-                KUBLERX swap (KUB → USDT)
-              </span>
-              {quotedUsdt && <span className="text-ink-soft">≈ {quotedUsdt} USDT</span>}
+                KUBLERX swap ({inSym} → {outSym})
+              </button>
+              {quote && (
+                <span className="text-ink-soft">
+                  ≈ {quote} {outSym}
+                </span>
+              )}
             </div>
             <div className="flex gap-2">
               <input
                 type="number"
-                min="0.1"
+                min="0.01"
                 step="0.1"
-                value={swapKub}
-                onChange={(e) => setSwapKub(e.target.value)}
-                aria-label="KUB amount to swap"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                aria-label={`${inSym} amount to swap`}
                 className="field w-24"
               />
               <button
@@ -230,13 +251,13 @@ export function UsdtShopPanel({
                 disabled={busy}
                 className="btn btn-sm btn-forest flex-1"
               >
-                Swap {swapKub} KUB
+                Swap {amount} {inSym}
               </button>
             </div>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-ink-soft">Testing? Grab free Test USDT.</span>
+            <span className="text-[11px] text-ink-soft">Testnet has no KUB/USDT pool. Grab free Test USDT.</span>
             <button
               type="button"
               onClick={handleFaucet}
@@ -308,162 +329,52 @@ function SectionCard({
 }
 
 interface ChainHubPanelProps {
-  /** The fields this panel reads from the app state (web/src/game/grove.ts). `seeds` holds old-format genomes only: empty until the chain layer maps them. */
-  state: { seeds: GameState["seeds"] } & Pick<GameState, "unclaimedOnChainCoins" | "kubTxHistory" | "solanaTxHistory">;
-  kubProvider: BrowserProvider | null;
+  /** The fields this panel reads from the app state (web/src/game/grove.ts). */
+  state: Pick<GameState, "kubTxHistory" | "solanaTxHistory">;
   kubAddress: string;
   kubWalletName: string;
   balances: KubBalances | null;
   solanaAddress: string;
   solanaBalance: string;
   busyMsg: string;
-  setBusyMsg: (m: string) => void;
   onConnectKub: () => void;
   onConnectKubWC: () => void;
-  onConnectSolana: () => void;
+  onConnectSolana: (walletName: string) => void;
   onRefreshBalances: () => Promise<void>;
-  onClaimedGrove: (hash: string) => void;
   /** Rev 1 Heritage mint is gone; kept optional so callers still compile. */
   onMintedSeed?: (seedKey: string, tokenId: number, hash: string) => void;
-  /** Rev 2 chain layer (useGroveChain()). When set, the hub shows the seed panel: mint, breed, harvest, name. */
+  /** Rev 2 chain layer (useGroveChain()). When set, the hub shows the seed panel, the seed market and the Solana pass. */
   chain?: GroveChain;
-  onAddSeedFromChain: (tokenId: number) => Promise<void>;
-  onSolanaSummoned: (sig: string) => void;
-  onAddKubTx: (hash: string, label: string) => void;
+  /** Greenhouse Pass perk: Rainbow weather on demand. */
+  onSummonPassWeather: () => void;
   onAddSolanaTx: (sig: string, label: string) => void;
   pushToast: (title: string, detail: string, tone?: "good" | "rare" | "warn" | "chain") => void;
 }
 
 export function ChainHubPanel({
   state,
-  kubProvider,
   kubAddress,
   kubWalletName,
   balances,
   solanaAddress,
   solanaBalance,
   busyMsg,
-  setBusyMsg,
   onConnectKub,
   onConnectKubWC,
   onConnectSolana,
   onRefreshBalances,
-  onClaimedGrove,
-  onAddSeedFromChain,
-  onSolanaSummoned,
-  onAddKubTx,
+  onSummonPassWeather,
   onAddSolanaTx,
   pushToast,
   chain,
 }: ChainHubPanelProps) {
-  const [lastSolSig, setLastSolSig] = useState<string>("");
-
-  const handleClaimGrove = async () => {
-    if (!kubProvider) return onConnectKub();
-    const amt = Math.max(250, state.unclaimedOnChainCoins);
-    try {
-      setBusyMsg(`Claiming ${amt} GROVE ERC-20 tokens on ${KUB_NET.name}...`);
-      const hash = await txClaimGroveCoins(kubProvider, amt);
-      onClaimedGrove(hash);
-      await onRefreshBalances();
-      pushToast(`Claimed ${amt} GROVE!`, "Minted on KUB Chain.", "chain");
-    } catch (e) {
-      pushToast("Claim Failed", e instanceof Error ? e.message : "Tx rejected", "warn");
-    } finally {
-      setBusyMsg("");
-    }
-  };
-
-  const handleSolanaSummon = async () => {
-    if (!solanaAddress) return onConnectSolana();
-    try {
-      setBusyMsg(`Sending Solana ${SOLANA_CLUSTER} summon tx via Phantom...`);
-      const { signature } = await txSolanaSummonSunberry(kubAddress || undefined);
-      setLastSolSig(signature);
-      onAddSolanaTx(signature, "Summon Solana Sunberry + Solar Flare");
-      onSolanaSummoned(signature);
-      pushToast(
-        "Solana Sunberry Summoned!",
-        "Solar Flare weather active! You can now mint it on KUB too.",
-        "rare"
-      );
-    } catch (e) {
-      pushToast("Solana Tx Failed", e instanceof Error ? e.message : "Rejected", "warn");
-    } finally {
-      setBusyMsg("");
-    }
-  };
-
-  const handleMintSunberryOnKub = async () => {
-    if (!kubProvider) return onConnectKub();
-    if (!lastSolSig) return;
-    try {
-      setBusyMsg("Minting cross-chain Solana Sunberry NFT on KUB...");
-      const { hash, tokenId } = await txClaimSolanaSunberryOnKub(
-        kubProvider,
-        lastSolSig
-      );
-      onAddKubTx(hash, `Cross-Chain Solana Sunberry NFT #${tokenId}`);
-      await onRefreshBalances();
-      if (tokenId) await onAddSeedFromChain(tokenId);
-      setLastSolSig("");
-      pushToast(
-        `Solana Sunberry #${tokenId} Minted on KUB!`,
-        "Solana proof permanently linked on-chain.",
-        "rare"
-      );
-    } catch (e) {
-      pushToast("KUB Claim Failed", e instanceof Error ? e.message : "Rejected", "warn");
-    } finally {
-      setBusyMsg("");
-    }
-  };
-
-  const handleStampPassport = async (nft: ChainSeedEntry) => {
-    if (!solanaAddress) return onConnectSolana();
-    try {
-      setBusyMsg(`Stamping KUB NFT #${nft.tokenId} onto Solana ${SOLANA_CLUSTER}...`);
-      const { signature } = await txSolanaStampPassport({
-        kubNftAddress: CONTRACTS.groveNft,
-        tokenId: nft.tokenId,
-        speciesId: nft.seed.line,
-        cultivarName: chain?.registry.lines[nft.seed.line]?.name ?? nft.seed.line,
-        v: nft.seed.genes.V,
-        b: nft.seed.genes.B,
-        l: nft.seed.genes.L,
-      });
-      onAddSolanaTx(signature, `Passport Stamp KUB #${nft.tokenId}`);
-
-      if (kubProvider) {
-        setBusyMsg("Linking Solscan signature back onto KUB NFT...");
-        const kubHash = await txStampSolanaPassportOnKub(
-          kubProvider,
-          nft.tokenId,
-          signature
-        );
-        onAddKubTx(kubHash, `Linked Solana Passport to #${nft.tokenId}`);
-        await onRefreshBalances();
-        await chain?.refresh();
-      }
-      pushToast(
-        `Passport Stamped (#${nft.tokenId})!`,
-        "KubScan & Solscan now point to each other!",
-        "rare"
-      );
-    } catch (e) {
-      pushToast("Passport Failed", e instanceof Error ? e.message : "Rejected", "warn");
-    } finally {
-      setBusyMsg("");
-    }
-  };
-
   const busy = Boolean(busyMsg);
 
   return (
     <div className="space-y-3">
       {busy && <BusyNote msg={busyMsg} />}
 
-      {/* KUB wallet & GROVE claim */}
+      {/* KUB wallet */}
       <SectionCard
         icon={<Wallet className="h-4 w-4" aria-hidden />}
         title="KUB wallet"
@@ -480,7 +391,8 @@ export function ChainHubPanel({
         {!kubAddress ? (
           <>
             <p className="text-xs text-ink-soft">
-              Optional — connect to mint seed NFTs, breed and harvest on chain, claim GROVE and use USDT.
+              Optional — connect to own seed NFTs, breed and harvest on chain, trade seeds for USDT and use the
+              Solana pass. MetaMask can hold KUB and Solana in one wallet.
             </p>
             <div className="flex gap-2">
               <button type="button" onClick={onConnectKub} className="btn flex-1">
@@ -513,7 +425,7 @@ export function ChainHubPanel({
             <div className="grid grid-cols-3 gap-1.5 text-center">
               {[
                 { label: KUB_NET.symbol, value: balances?.kub ?? "—" },
-                { label: "GROVE", value: balances?.grove ?? "—" },
+                { label: "USDT", value: balances?.usdt ?? "—" },
                 { label: "NFTs", value: String(balances?.nftCount ?? 0) },
               ].map((b) => (
                 <div key={b.label} className="tile px-1 py-1.5">
@@ -522,10 +434,6 @@ export function ChainHubPanel({
                 </div>
               ))}
             </div>
-            <button type="button" onClick={handleClaimGrove} disabled={busy} className="btn w-full">
-              <Coins className="h-4 w-4" aria-hidden />
-              Claim {Math.max(250, state.unclaimedOnChainCoins)} GROVE
-            </button>
             {CONTRACTS.groveGame && (
               <a
                 href={explorerAddressUrl(CONTRACTS.groveGame)}
@@ -540,50 +448,20 @@ export function ChainHubPanel({
         )}
       </SectionCard>
 
-      {/* Rev 2 seeds on chain: mint, breed, harvest, name */}
+      {/* Rev 2 seeds on chain: mint, breed, harvest, name; then the market and the Solana pass */}
+      {chain && <GroveChainPanel chain={chain} pushToast={pushToast} />}
+      {chain && <MarketPanel chain={chain} pushToast={pushToast} />}
       {chain && (
-        <GroveChainPanel
+        <SolanaPassPanel
           chain={chain}
-          onStampPassport={solanaAddress || kubProvider ? handleStampPassport : undefined}
+          solanaAddress={solanaAddress}
+          solanaBalance={solanaBalance}
+          onConnectSolana={onConnectSolana}
+          onAddSolanaTx={onAddSolanaTx}
+          onSummonPassWeather={onSummonPassWeather}
           pushToast={pushToast}
         />
       )}
-
-      {/* Solana cross-chain portal */}
-      <SectionCard
-        icon={<Sparkles className="h-4 w-4 text-violet-600" aria-hidden />}
-        title="Solana portal"
-        aside={
-          solanaAddress ? (
-            <span className="chip px-1.5 py-0.5 font-mono text-[10px]">
-              {solanaAddress.slice(0, 4)}…{solanaAddress.slice(-4)} · {solanaBalance} SOL
-            </span>
-          ) : (
-            <button type="button" onClick={onConnectSolana} className="btn btn-sm btn-soft">
-              Connect Phantom
-            </button>
-          )
-        }
-      >
-        <p className="text-[11px] text-ink-soft">
-          A Solana memo tx ({SOLANA_CLUSTER}) summons the <b className="text-ink">Solana Sunberry</b> and
-          Solar Flare weather (×10) — then mint it on KUB.
-        </p>
-        <button type="button" onClick={handleSolanaSummon} disabled={busy} className="btn btn-sky w-full">
-          Summon Solana Sunberry
-        </button>
-        {lastSolSig && (
-          <button
-            type="button"
-            onClick={handleMintSunberryOnKub}
-            disabled={busy}
-            className="btn btn-forest w-full"
-          >
-            <ShieldCheck className="h-4 w-4" aria-hidden />
-            Mint Sunberry NFT on KUB
-          </button>
-        )}
-      </SectionCard>
 
       {/* On-chain proofs */}
       {(state.kubTxHistory.length > 0 || state.solanaTxHistory.length > 0) && (
@@ -659,12 +537,9 @@ function traitNames(seed: Seed) {
 
 export function GroveChainPanel({
   chain,
-  onStampPassport,
   pushToast,
 }: {
   chain: GroveChain;
-  /** Optional Solana passport stamp for a seed (the hub passes its own handler). */
-  onStampPassport?: (seed: ChainSeedEntry) => void | Promise<void>;
   pushToast?: Toast;
 }) {
   const [pick, setPick] = useState<number[]>([]);
@@ -849,22 +724,6 @@ export function GroveChainPanel({
                         {s.harvestPending ? "Pending…" : planted ? "Harvest again" : "Harvest"}
                       </button>
                       <span className="flex items-center gap-1.5">
-                        {s.solanaPassport ? (
-                          <span className="text-[10px] font-semibold text-violet-700" title={s.solanaPassport}>
-                            SOL ✓
-                          </span>
-                        ) : (
-                          onStampPassport && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void onStampPassport(s)}
-                              className="text-[10px] font-semibold text-violet-700 underline disabled:opacity-50"
-                            >
-                              SOL
-                            </button>
-                          )
-                        )}
                         <a
                           href={explorerTokenUrl(chain.contracts.nft, s.tokenId)}
                           target="_blank"

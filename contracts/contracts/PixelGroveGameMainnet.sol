@@ -11,13 +11,12 @@ contract PixelGroveGameMainnet is EntropyConsumerV21, PixelGroveGameBase {
 
     constructor(
         address entropy_,
-        address groveToken_,
         address groveNft_,
         address usdt_,
         address treasury_
     )
         EntropyConsumerV21(entropy_)
-        PixelGroveGameBase(groveToken_, groveNft_, usdt_, treasury_)
+        PixelGroveGameBase(groveNft_, usdt_, treasury_)
     {}
 
     function randomnessFee() public view override returns (uint256) {

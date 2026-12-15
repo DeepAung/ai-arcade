@@ -11,10 +11,11 @@ const BANNED = {
 };
 
 const CONTRACTS = [
-  "GroveToken",
   "PixelGroveNFT",
   "PixelGroveGameTestnet",
   "PixelGroveGameMainnet",
+  "PixelGroveMarket",
+  "SolanaGreenhousePass",
   "MockUSDT",
 ];
 

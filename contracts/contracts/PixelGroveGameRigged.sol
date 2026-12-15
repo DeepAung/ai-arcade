@@ -9,8 +9,8 @@ import {PixelGroveNFT} from "./PixelGroveNFT.sol";
 contract PixelGroveGameRigged is PixelGroveGameBase {
     uint256 public lastReqId;
 
-    constructor(address groveToken_, address groveNft_, address usdt_, address treasury_)
-        PixelGroveGameBase(groveToken_, groveNft_, usdt_, treasury_) {}
+    constructor(address groveNft_, address usdt_, address treasury_)
+        PixelGroveGameBase(groveNft_, usdt_, treasury_) {}
 
     function randomnessFee() public pure override returns (uint256) {
         return 0;

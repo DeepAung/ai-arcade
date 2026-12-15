@@ -20,7 +20,6 @@ function fullSeed(o = {}) {
     cloneOf: 0,
     rollId: 0,
     breeder: ethers.ZeroAddress,
-    solanaPassport: "",
     ...o,
   };
 }
@@ -41,20 +40,18 @@ function lcg(seed) {
 async function deployCore(gameName, makeGameArgs) {
   const [deployer, player, other, treasury, keeper, attacker] = await ethers.getSigners();
   const usdt = await ethers.deployContract("MockUSDT");
-  const token = await ethers.deployContract("GroveToken");
   const nft = await ethers.deployContract("PixelGroveNFT", ["https://example.com/api/metadata/"]);
   const base = {
-    deployer, player, other, treasury, keeper, attacker, usdt, token, nft,
+    deployer, player, other, treasury, keeper, attacker, usdt, nft,
   };
   const args = await makeGameArgs({ ...base });
   const game = await ethers.deployContract(gameName, args.gameArgs);
-  await token.setGame(await game.getAddress());
   await nft.setGame(await game.getAddress());
   return { ...base, ...args.extra, game };
 }
 
 async function coreArgs(c) {
-  return [await c.token.getAddress(), await c.nft.getAddress(), await c.usdt.getAddress(), c.treasury.address];
+  return [await c.nft.getAddress(), await c.usdt.getAddress(), c.treasury.address];
 }
 
 function deployTestnet() {
@@ -129,13 +126,7 @@ async function harvestWith(c, seedId, rng, signer = c.player) {
   return rollId;
 }
 
-// Move past the per-address daily claim window
-async function nextDay() {
-  await network.provider.send("evm_increaseTime", [24 * 3600 + 1]);
-  await mine(1);
-}
-
 module.exports = {
-  GWEI, DURIAN, SALT, fullSeed, mine, lcg, nextDay, pick, findLineRng, findReturnRng,
+  GWEI, DURIAN, SALT, fullSeed, mine, lcg, pick, findLineRng, findReturnRng,
   deployTestnet, deployMainnet, deployRigged, fundAndApprove, mintSeed, breedWith, harvestWith,
 };

@@ -103,7 +103,6 @@ export interface ChainSeedEntry {
   harvestPending: boolean;
   /** Chain line id (1..8 base). */
   lineId: number;
-  solanaPassport: string;
 }
 
 /**
@@ -121,7 +120,7 @@ export async function readOwnedSeeds(owner: string, registry: Registry): Promise
     { target: CONTRACTS.groveGame, iface: gameIface, fn: "harvestPending", args: [id], allowFailure: true },
   ]);
   const res = await multicall(calls);
-  const raw: { id: bigint; s: ChainSeed & { solanaPassport?: string }; pending: boolean }[] = [];
+  const raw: { id: bigint; s: ChainSeed; pending: boolean }[] = [];
   uniq.forEach((id, i) => {
     const o = res[3 * i];
     const s = res[3 * i + 1];
@@ -137,7 +136,6 @@ export async function readOwnedSeeds(owner: string, registry: Registry): Promise
       seed: seedFromChain(r.s, reg, r.id),
       harvestPending: r.pending,
       lineId: Number(r.s.line),
-      solanaPassport: r.s.solanaPassport ?? "",
     }))
     .sort((a, b) => a.tokenId - b.tokenId);
   return { seeds, registry: reg };
@@ -185,21 +183,18 @@ export async function readNameTaken(name: string): Promise<boolean> {
 export interface Balances {
   kub: string;
   usdt: string;
-  grove: string;
   usdtRaw: bigint;
 }
 
 export async function readBalances(owner: string): Promise<Balances> {
   const pub = getReadProvider();
-  const tokenCall = (target: string): Call => ({ target, iface: erc20Iface, fn: "balanceOf", args: [owner], allowFailure: true });
-  const targets = [CONTRACTS.usdt, CONTRACTS.groveToken].filter(Boolean);
-  const [kubWei, res] = await Promise.all([pub.getBalance(owner), targets.length ? multicall(targets.map(tokenCall)) : Promise.resolve([])]);
-  const usdtRaw = CONTRACTS.usdt ? BigInt(res[0]?.[0] ?? 0n) : 0n;
-  const groveRaw = CONTRACTS.groveToken ? BigInt(res[CONTRACTS.usdt ? 1 : 0]?.[0] ?? 0n) : 0n;
+  const [kubWei, usdtRaw] = await Promise.all([
+    pub.getBalance(owner),
+    CONTRACTS.usdt ? new Contract(CONTRACTS.usdt, erc20Iface, pub).balanceOf(owner).then(BigInt) : Promise.resolve(0n),
+  ]);
   return {
     kub: Number(formatUnits(kubWei, 18)).toFixed(4),
     usdt: Number(formatUnits(usdtRaw, 6)).toFixed(2),
-    grove: Number(formatUnits(groveRaw, 18)).toFixed(1),
     usdtRaw,
   };
 }
@@ -226,7 +221,7 @@ async function gameWrite(provider: BrowserProvider) {
 }
 
 /** Sends one legacy tx, reports wallet -> mining, and throws on a revert. */
-async function sendTx(
+export async function sendTx(
   label: string,
   send: (gas: Awaited<ReturnType<typeof legacyGasOpts>>) => Promise<{ hash: string; wait: () => Promise<TransactionReceipt | null> }>,
   onTx?: OnTx,

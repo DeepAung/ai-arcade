@@ -2,15 +2,18 @@
 
 Built in one day for **AI Arcade on KUB Chain (15 Dec 2026)**.
 
-Pixel Grove is a mobile-first, single-page pixel-art botanical breeding game inspired by Growtopia seed splicing. Combine two seeds in a single pot to discover 30+ species from Common to Mythic, evolve **Vigor / Bounty / Luster** genes, roll rare visual traits, name brand-new cultivars with AI, mint **Heritage Seed NFTs** on **KUB Mainnet**, **Burn-to-Breed** with provably-fair **Durian Entropy V2.1** randomness, use **Bridged USDT** + **KUBLERX** in-game swaps, and bridge cross-chain **Solana Sunberries & Grove Passports** via Phantom.
+Pixel Grove is a mobile-first, single-page pixel-art botanical breeding game inspired by Growtopia seed splicing. Breed seeds into new lines, evolve **Vigor / Bounty / Luster** genes and traits, and own your seeds as NFTs on **KUB Chain**, where every breed is rolled with provably-fair **Durian Entropy V2.1**. Sell bred seeds to other players for **Bridged USDT** on the in-game market, swap **KUB ↔ USDT** on **KUBLERX**, and unlock the **Solana Greenhouse Pass** by paying SOL on Solana (any Wallet Standard wallet: MetaMask, Phantom, Solflare).
+
+Currencies: in-game coins stay in the browser (fast play loop). KUB pays gas and randomness fees. USDT is player-to-player money (seed market) and buys boosters. Solana pays for a perk recorded on KUB.
 
 ## Architecture
 
-- **`web/`** — Single-page Next.js 15 App Router game + Tailwind CSS v4 + procedural SVG pixel art + Web Audio SFX + Next.js backend APIs (`/api/name-cultivar`, `/api/solana/verify`, `/api/metadata/[tokenId]`).
+- **`web/`** — Single-page Next.js 15 App Router game + Tailwind CSS v4 + procedural SVG pixel art + Web Audio SFX + Next.js backend APIs (`/api/name-cultivar`, `/api/solana/pass`, `/api/metadata/[tokenId]`).
 - **`contracts/`** — Solidity `0.8.24` (`evmVersion: "istanbul"`, Hardhat 2, `@openzeppelin/contracts@5.0.2`), verified with `kub-compat-check.js` (zero `PUSH0`/`MCOPY`/`TSTORE`/`BASEFEE` opcodes):
-  - `GroveToken.sol` — ERC-20 reward & sink token (`GROVE`) with KAP-20 `getOwner()` and game-only `burnFrom`.
-  - `PixelGroveNFT.sol` — ERC-721 Heritage Seed NFTs storing full genome, AI cultivar name, 3-harvest lifecycle (`Heritage Seed → Heritage Tree → Dried Heritage`), best fruit weight, and `solanaPassport` link (`_mint` for KUB Wallet smart-account compatibility).
-  - `PixelGroveGameMainnet.sol` — Inherits **Durian Entropy V2.1** (`EntropyConsumerV21`) for provably-fair **Burn-to-Breed** & **USDT Mystery Seed Pods**, uses `SafeERC20` for 6-decimal Bridged USDT (`0x21Cd…350B`), and records **First-Discoverer** cultivars + **Solana Cross-Chain** proofs.
+  - `PixelGroveNFT.sol` — ERC-721 seed NFTs: line, genes, traits and lineage, all settled on chain (`_mint` for KUB Wallet smart-account compatibility).
+  - `PixelGroveGameMainnet.sol` — Inherits **Durian Entropy V2.1** (`EntropyConsumerV21`): line registry, breed and harvest rolls, **USDT Mystery Seed Pods** (`SafeERC20` for 6-decimal Bridged USDT `0x21Cd…350B`).
+  - `PixelGroveMarket.sol` — escrow market: bred seeds for USDT, 95% to the seller, 5% to the treasury.
+  - `SolanaGreenhousePass.sol` — records a pass for a KUB address once the server attests (EIP-191 signature) a SOL payment whose memo names that address.
   - `PixelGroveGameTestnet.sol` + `MockUSDT.sol` — Testnet mirror using `TestnetRandomness` commit-reveal stand-in.
 
 ## Quick Start
