@@ -1,128 +1,292 @@
 const { expect } = require("chai");
-const { ethers, network } = require("hardhat");
+const { ethers } = require("hardhat");
+const { deployRigged, mintSeed, breedWith, SALT, pick, findLineRng, findReturnRng, fullSeed } = require("./helpers");
 
-describe("Pixel Grove Contracts (KUB istanbul hardfork)", function () {
-  async function deployFixture() {
-    const [deployer, player] = await ethers.getSigners();
-    const usdt = await ethers.deployContract("MockUSDT");
-    const token = await ethers.deployContract("GroveToken");
-    const nft = await ethers.deployContract("PixelGroveNFT", ["https://example.com/api/metadata/"]);
-    const game = await ethers.deployContract("PixelGroveGameTestnet", [
-      await token.getAddress(),
-      await nft.getAddress(),
-      await usdt.getAddress(),
-      deployer.address,
-    ]);
+// Spec rev 2: roll on chain, compute fruit in the browser. Uses the test-only game so a test can choose the rng.
+const DISCOVER = (d) => d < 400n; // p_disc 0.4 on a new pair
+const MISS = (d) => d >= 400n; // new pair, no discovery: falls back to a parent
 
-    await token.setGame(await game.getAddress());
-    await nft.setGame(await game.getAddress());
-    return { deployer, player, usdt, token, nft, game };
-  }
-
-  it("claims GROVE coins, mints Heritage NFT, records First Discoverer, and tracks 3 harvests", async function () {
-    const { player, token, nft, game } = await deployFixture();
-
-    await game.connect(player).claimHarvestCoins(ethers.parseEther("500"));
-    expect(await token.balanceOf(player.address)).to.equal(ethers.parseEther("500"));
-
-    // Mint Epic Starfruit (speciesCode 19, tier 3 -> 150 GROVE burned)
-    await game.connect(player).mintHeritageSeed({
-      speciesCode: 19,
-      tier: 3,
-      v: 6,
-      b: 5,
-      l: 7,
-      leafColor: 4,
-      fruitColor: 1,
-      trait1: 18,
-      trait2: 0,
-      generation: 2,
-      cultivarName: "Astral Starfruit",
+describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", function () {
+  describe("line registry", function () {
+    it("starts with the 8 base lines of the spec, in web/src/game/spec data.ts order", async function () {
+      const { game } = await deployRigged();
+      expect(await game.lineCount()).to.equal(9n); // id 0 is unused
+      //        name            V B L  h2   sig1 sig2 genotype (locked allele pairs)
+      const expected = [
+        ["Apple", 5, 5, 5, 700, 1, 5, 0xa150n],
+        ["Pear", 4, 7, 4, 600, 6, 11, 0x70b3112222n],
+        ["Plum", 5, 4, 6, 400, 15, 16, 0x1188500055n],
+        ["Pine Berry", 7, 4, 4, 500, 4, 10, 0x2277338473n],
+        ["Fig", 3, 7, 5, 600, 2, 18, 0x439911a344n],
+        ["Lemon", 7, 5, 3, 700, 8, 3, 0x70b2221166n],
+        ["Peach", 4, 5, 6, 500, 17, 14, 0x4044501151n],
+        ["Moon Lychee", 3, 3, 9, 300, 20, 12, 0x55aa338872n],
+      ];
+      for (const [id, e] of expected.entries()) {
+        const l = await game.lines(id + 1);
+        expect([l.name, l.muV, l.muB, l.muL, l.h2, l.sig1, l.sig2, l.genotype].map((x) => (typeof x === "string" ? x : Number(x) > 2 ** 31 ? x : Number(x)))).to.deep.equal(
+          e.map((x) => (typeof x === "bigint" && x <= 2n ** 31n ? Number(x) : x))
+        );
+        expect([l.parentA, l.parentB, l.depth, l.w0g, l.part].map(Number)).to.deep.equal([0, 0, 0, 200, 0]);
+        expect(l.discoverer).to.equal(ethers.ZeroAddress);
+      }
+      expect(await game.pairLine(1, 5)).to.equal(0);
     });
 
-    expect(await token.balanceOf(player.address)).to.equal(ethers.parseEther("350"));
-    expect(await nft.ownerOf(1)).to.equal(player.address);
+    it("pairKey sorts the pair, so either breed order hits the same recipe", async function () {
+      const { game } = await deployRigged();
+      expect(await game.pairKey(5, 1)).to.equal(await game.pairKey(1, 5));
+      expect(await game.pairKey(1, 1)).to.equal((1n << 16n) | 1n);
+    });
 
-    const sd = await nft.getSeed(1);
-    expect(sd.speciesCode).to.equal(19);
-    expect(sd.cultivarName).to.equal("Astral Starfruit");
-
-    // Record 3 harvests -> Dried Heritage
-    await game.connect(player).recordTreeHarvest(1, 138);
-    await game.connect(player).recordTreeHarvest(1, 152);
-    await game.connect(player).recordTreeHarvest(1, 110);
-    await expect(game.connect(player).recordTreeHarvest(1, 120)).to.be.revertedWith("dried heritage");
-
-    expect(await game.recordWeightCg()).to.equal(152);
-    expect(await game.recordHolder()).to.equal(player.address);
+    it("alleleOf reads the 10 packed nibbles of a genotype", async function () {
+      const { game } = await deployRigged();
+      const g = (await game.lines(2)).genotype; // Pear 0x70B3112222
+      const read = [];
+      for (let locus = 0; locus < 5; locus++) read.push([await game.alleleOf(g, locus, 0), await game.alleleOf(g, locus, 1)].map(Number));
+      expect(read).to.deep.equal([[2, 2], [2, 2], [1, 1], [3, 11], [0, 7]]);
+    });
   });
 
-  it("handles 6-decimal USDT approve-reset-to-0 trap and USDT Mystery Pod randomness", async function () {
-    const { deployer, player, usdt, nft, game } = await deployFixture();
-    const gameAddr = await game.getAddress();
+  describe("line outcome", function () {
+    async function setup() {
+      const c = await deployRigged();
+      await mintSeed(c.game, c.nft, c.player, 1); // 1 Apple
+      await mintSeed(c.game, c.nft, c.player, 1); // 2 Apple
+      await mintSeed(c.game, c.nft, c.player, 5); // 3 Fig
+      await mintSeed(c.game, c.nft, c.player, 4); // 4 Pine Berry
+      await mintSeed(c.game, c.nft, c.other, 1); // 5 Apple (other player)
+      await mintSeed(c.game, c.nft, c.other, 5); // 6 Fig (other player)
+      return c;
+    }
+    const lineOf = async (c, id) => Number((await c.nft.getSeed(id)).line);
 
-    await usdt.connect(player).faucet(10_000_000); // 10 USDT
-    await usdt.connect(player).approve(gameAddr, 50_000); // 0.05 USDT
-    // Verify Tether trap: approving non-zero over non-zero reverts
-    await expect(usdt.connect(player).approve(gameAddr, 100_000)).to.be.revertedWith(
-      "USDT: reset allowance to 0 first"
-    );
+    it("same-line parents: the child is that line, no draw, no new line", async function () {
+      const c = await setup();
+      const r = findLineRng(DISCOVER); // would discover if the draw were used
+      const { rollId, child } = await breedWith(c, 1, 2, r);
+      expect(await lineOf(c, child)).to.equal(1);
+      expect(await c.game.lineCount()).to.equal(9n);
+      expect(await c.game.pairLine(1, 1)).to.equal(0);
+      expect(rollId).to.equal(1n);
+      await expect(c.game.settleWith(1, r)).to.not.emit(c.game, "BreedResolved"); // settles once
+    });
 
-    // Buy itemType 1: Starlit Weather (0.05 USDT)
-    await game.connect(player).buyUsdtBooster(1);
-    expect(await usdt.balanceOf(deployer.address)).to.equal(50_000);
+    it("new pair below p_disc: a line is discovered, the recipe is stored, the breeder is the discoverer", async function () {
+      const c = await setup();
+      const r = findLineRng(DISCOVER);
+      await expect(c.game.connect(c.player).breed(1, 3))
+        .to.emit(c.game, "BreedRequested")
+        .withArgs(1, c.player.address, 1, 3);
+      await expect(c.game.settleWith(1, r))
+        .to.emit(c.game, "LineDiscovered")
+        .withArgs(9, 1, 5, c.player.address, 1)
+        .and.to.emit(c.game, "BreedResolved")
+        .withArgs(1, c.player.address, 7, 9, false, r);
 
-    // Buy itemType 3: Mystery Rare Seed Pod (0.05 USDT + randomness)
-    await usdt.connect(player).approve(gameAddr, 50_000);
-    await game.connect(player).buyUsdtBooster(3);
-    const reqId = await game.lastReqId();
+      const l = await c.game.lines(9);
+      expect([l.parentA, l.parentB, l.depth, l.h2].map(Number)).to.deep.equal([1, 5, 1, 650]);
+      expect([l.muV, l.muB, l.muL].map(Number), "mu = rounded mean of the real parent genes").to.deep.equal([4, 6, 5]); // Apple 5/5/5, Fig 3/7/5
+      expect([1, 5]).to.include(Number(l.sig1)); // one signature trait from Apple
+      expect([2, 18]).to.include(Number(l.sig2)); // one from Fig
+      expect(l.w0g).to.be.within(180, 220); // mean 200 g x 0.9..1.1
+      expect(l.part).to.be.below(16);
+      expect(l.discoverer).to.equal(c.player.address);
+      expect(l.name).to.equal("");
+      expect(await c.game.pairLine(1, 5)).to.equal(9);
+      expect(await c.game.pairLine(5, 1)).to.equal(9);
+      expect(await lineOf(c, 7)).to.equal(9);
+      expect(await c.game.rngOf(1)).to.equal(r);
+      expect(await c.game.rollResultTokenId(1)).to.equal(7);
 
-    await network.provider.send("hardhat_mine", ["0x2"]);
-    await game.connect(player).settle(reqId);
+      // the locked looks: every allele comes from a parent line, unless it is one of the rare 1% mutations
+      const a = (await c.game.lines(1)).genotype;
+      const f = (await c.game.lines(5)).genotype;
+      const g = l.genotype;
+      let fromParents = 0;
+      for (let locus = 0; locus < 5; locus++) {
+        const pa = [await c.game.alleleOf(a, locus, 0), await c.game.alleleOf(a, locus, 1)].map(Number);
+        const pf = [await c.game.alleleOf(f, locus, 0), await c.game.alleleOf(f, locus, 1)].map(Number);
+        const child = [await c.game.alleleOf(g, locus, 0), await c.game.alleleOf(g, locus, 1)].map(Number);
+        if (pa.includes(child[0]) && pf.includes(child[1])) fromParents++;
+      }
+      expect(fromParents).to.be.at.least(3);
+    });
 
-    const mintedId = await game.rollResultTokenId(reqId);
-    expect(mintedId).to.equal(1);
-    expect(await nft.ownerOf(1)).to.equal(player.address);
+    it("pair with a recipe: always its line (p_known = 1), no second discovery, known = true", async function () {
+      const c = await setup();
+      await breedWith(c, 1, 3, findLineRng(DISCOVER));
+      for (const r of [findLineRng(MISS), findLineRng((d) => d >= 900n), 7n]) {
+        await expect(c.game.connect(c.other).breed(5, 6)).to.emit(c.game, "BreedRequested");
+        const id = await c.game.lastReqId();
+        await expect(c.game.settleWith(id, r))
+          .to.emit(c.game, "BreedResolved")
+          .withArgs(id, c.other.address, await c.nft.nextId().then((n) => n + 1n), 9, true, r)
+          .and.to.not.emit(c.game, "LineDiscovered");
+      }
+      expect((await c.game.lines(9)).discoverer).to.equal(c.player.address); // first wins, the discoverer stays
+      expect(await c.game.lineCount()).to.equal(10n);
+    });
+
+    it("new pair, roll at or above p_disc: the child falls back to parent A or B, in call order, no recipe", async function () {
+      const c = await setup();
+      const toA = findLineRng((d, r) => MISS(d) && pick(r, SALT.LINE_FALLBACK, 2n) === 0n);
+      const toB = findLineRng((d, r) => MISS(d) && pick(r, SALT.LINE_FALLBACK, 2n) === 1n);
+      expect(await lineOf(c, (await breedWith(c, 1, 3, toA)).child)).to.equal(1); // Apple
+      expect(await lineOf(c, (await breedWith(c, 3, 1, toB)).child)).to.equal(1); // Apple is parent B now
+      expect(await lineOf(c, (await breedWith(c, 1, 4, toB)).child)).to.equal(4); // Pine Berry
+      expect(await c.game.lineCount()).to.equal(9n); // no discovery
+      expect(await c.game.pairLine(1, 5)).to.equal(0);
+    });
+
+    it("a seed from breeding is burned when it becomes a parent; a starting seed is not", async function () {
+      const c = await setup();
+      const { child } = await breedWith(c, 1, 3, findLineRng(DISCOVER)); // 7: line 9, bred
+      expect(await c.nft.exists(1)).to.equal(true);
+      expect(await c.nft.exists(3)).to.equal(true);
+      await c.game.connect(c.player).breed(7, 1); // burned at request time
+      expect(await c.nft.exists(7)).to.equal(false);
+      expect(Number((await c.nft.getSeed(7)).line)).to.equal(9); // its data stays readable for the family tree
+      await expect(c.game.connect(c.player).breed(7, 1)).to.be.revertedWithCustomError(c.nft, "ERC721NonexistentToken");
+    });
+
+    it("breed rejects the same seed, a seed that is not yours, and a plant already harvested", async function () {
+      const c = await setup();
+      await expect(c.game.connect(c.player).breed(1, 1)).to.be.revertedWith("same seed");
+      await expect(c.game.connect(c.player).breed(1, 5)).to.be.revertedWith("not owner B");
+      await expect(c.game.connect(c.player).breed(5, 1)).to.be.revertedWith("not owner A");
+      const { child } = await breedWith(c, 1, 3, findLineRng(DISCOVER));
+      await c.game.connect(c.player).harvest(child);
+      await c.game.settleWith(await c.game.lastReqId(), 5n);
+      await expect(c.game.connect(c.player).breed(child, 1)).to.be.revertedWith("already planted");
+    });
+
+    it("the child's genes stay in 0..10, it keeps at most 2 distinct traits, over 60 random reveals", async function () {
+      const c = await setup();
+      let withTraits = 0;
+      for (let i = 1; i <= 60; i++) {
+        const r = BigInt(ethers.keccak256(ethers.toBeHex(i, 32)));
+        const { child } = await breedWith(c, i % 2 ? 1 : 3, 4, r); // Apple/Fig x Pine Berry, starting seeds survive
+        const s = await c.nft.getSeed(child);
+        for (const g of [s.v, s.b, s.l]) expect(Number(g)).to.be.within(0, 10);
+        expect(Number(s.trait2) === 0 || Number(s.trait1) !== Number(s.trait2)).to.equal(true);
+        if (Number(s.trait2) !== 0) expect(Number(s.trait1)).to.not.equal(0);
+        for (const t of [s.trait1, s.trait2]) expect(Number(t)).to.be.within(0, 22);
+        if (Number(s.trait1) !== 0) withTraits++;
+      }
+      expect(withTraits).to.be.greaterThan(10); // Apple/Fig/Pine Berry seeds carry a trait, each passes 50%
+    });
   });
 
-  it("executes Burn-to-Breed with provably-fair randomness and Solana Cross-Chain Sunberry", async function () {
-    const { player, nft, game } = await deployFixture();
-    await game.connect(player).claimHarvestCoins(ethers.parseEther("500"));
+  describe("nameLine", function () {
+    async function discovered() {
+      const c = await deployRigged();
+      await mintSeed(c.game, c.nft, c.player, 1);
+      await mintSeed(c.game, c.nft, c.player, 5);
+      await breedWith(c, 1, 2, findLineRng(DISCOVER)); // line 9 by player
+      return c;
+    }
 
-    await game.connect(player).mintHeritageSeed({
-      speciesCode: 13, tier: 2, v: 4, b: 4, l: 4, leafColor: 1, fruitColor: 2, trait1: 11, trait2: 0, generation: 1, cultivarName: "Moon Alpha",
+    it("only the discoverer names a line, once, 1..14 characters", async function () {
+      const c = await discovered();
+      await expect(c.game.connect(c.other).nameLine(9, "Aurora")).to.be.revertedWith("not discoverer");
+      await expect(c.game.connect(c.player).nameLine(9, "")).to.be.revertedWith("bad name");
+      await expect(c.game.connect(c.player).nameLine(9, "a".repeat(15))).to.be.revertedWith("bad name");
+      await expect(c.game.connect(c.player).nameLine(9, "ก".repeat(15))).to.be.revertedWith("bad name"); // characters, not bytes
+      await expect(c.game.connect(c.player).nameLine(9, "ก".repeat(14)))
+        .to.emit(c.game, "LineNamed")
+        .withArgs(9, c.player.address, "ก".repeat(14)); // 14 Thai characters = 42 bytes
+      expect((await c.game.lines(9)).name).to.equal("ก".repeat(14));
+      await expect(c.game.connect(c.player).nameLine(9, "Again")).to.be.revertedWith("already named");
     });
-    await game.connect(player).mintHeritageSeed({
-      speciesCode: 19, tier: 3, v: 6, b: 6, l: 6, leafColor: 3, fruitColor: 4, trait1: 18, trait2: 0, generation: 2, cultivarName: "Star Beta",
+
+    it("names are unique, ASCII case-insensitive, and the base line names are taken", async function () {
+      const c = await discovered();
+      expect(await c.game.nameTaken("apple")).to.equal(true);
+      expect(await c.game.nameTaken("MOON LYCHEE")).to.equal(true);
+      expect(await c.game.nameTaken("Aurora")).to.equal(false);
+      await expect(c.game.connect(c.player).nameLine(9, "aPpLe")).to.be.revertedWith("name taken");
+      await c.game.connect(c.player).nameLine(9, "Aurora");
+      expect(await c.game.nameTaken("AURORA")).to.equal(true);
     });
 
-    await game.connect(player).burnToBreed(1, 2, "Cosmic Child");
-    expect(await nft.exists(1)).to.equal(false);
-    expect(await nft.exists(2)).to.equal(false);
+    it("base lines come named, and unknown ids are rejected", async function () {
+      const c = await discovered();
+      await expect(c.game.connect(c.player).nameLine(1, "Not Apple")).to.be.revertedWith("not discoverer");
+      expect((await c.game.lines(1)).name).to.equal("Apple");
+      await expect(c.game.nameLine(0, "x")).to.be.revertedWith("no such line");
+      await expect(c.game.nameLine(999, "x")).to.be.revertedWith("no such line");
+    });
+  });
 
-    const reqId = await game.lastReqId();
-    await network.provider.send("hardhat_mine", ["0x2"]);
-    await game.connect(player).settle(reqId);
+  describe("harvest", function () {
+    async function setup() {
+      const c = await deployRigged();
+      await mintSeed(c.game, c.nft, c.player, 1); // 1 Apple
+      await mintSeed(c.game, c.nft, c.player, 5); // 2 Fig
+      await mintSeed(c.game, c.nft, c.other, 1); // 3 Apple (other)
+      const { child } = await breedWith(c, 1, 2, findLineRng(DISCOVER)); // 4: line 9 (Apple+Fig), bred
+      return { ...c, bred: child };
+    }
+    const request = async (c, seedId, signer = c.player) => {
+      await c.game.connect(signer).harvest(seedId);
+      return c.game.lastReqId();
+    };
 
-    const childId = await game.rollResultTokenId(reqId);
-    expect(childId).to.equal(3);
-    const child = await nft.getSeed(3);
-    expect(child.parentA).to.equal(1);
-    expect(child.parentB).to.equal(2);
-    expect(child.generation).to.equal(3);
+    it("stores and emits the rng; a starting seed is never used up and returns nothing", async function () {
+      const c = await setup();
+      await expect(c.game.connect(c.player).harvest(1)).to.emit(c.game, "HarvestRequested").withArgs(2, c.player.address, 1);
+      await expect(c.game.settleWith(2, 123n))
+        .to.emit(c.game, "HarvestResolved")
+        .withArgs(2, c.player.address, 1, 0, 123n);
+      expect(await c.game.rngOf(2)).to.equal(123n);
+      expect(await c.nft.nextId()).to.equal(4n);
+      expect(Number((await c.nft.getSeed(1)).harvestsUsed)).to.equal(0);
+      for (let i = 0; i < 5; i++) await c.game.settleWith(await request(c, 1), BigInt(i + 1)); // no cycle limit
+    });
 
-    // Solana Sunberry + Passport Stamp
-    const fakeSolSig = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d6hW7q9mZ3x2y1k";
-    await game.connect(player).claimSolanaSunberry(fakeSolSig);
-    expect(await nft.ownerOf(4)).to.equal(player.address);
-    expect((await nft.getSeed(4)).speciesCode).to.equal(30);
+    it("a bred plant returns a seed only on the 10% draw, and the copy keeps its line, genes and traits", async function () {
+      const c = await setup();
+      const plant = await c.nft.getSeed(c.bred);
+      const none = findReturnRng((d) => d >= 10n);
+      await expect(c.game.settleWith(await request(c, c.bred), none))
+        .to.emit(c.game, "HarvestResolved")
+        .withArgs(2, c.player.address, c.bred, 0, none);
+      expect(await c.nft.nextId()).to.equal(4n);
+      expect(Number((await c.nft.getSeed(c.bred)).harvestsUsed)).to.equal(1);
 
-    await expect(game.connect(player).claimSolanaSunberry(fakeSolSig)).to.be.revertedWith(
-      "solana tx already used"
-    );
+      // the plant has 1 cycle, so use a fresh bred plant for the hit
+      const c2 = await setup();
+      const hit = findReturnRng((d) => d < 10n);
+      await c2.game.settleWith(await request(c2, c2.bred), hit);
+      const clone = await c2.nft.getSeed(5);
+      expect([clone.line, clone.v, clone.b, clone.l, clone.trait1, clone.trait2, clone.cloneOf, clone.harvestsUsed].map(Number)).to.deep.equal(
+        [plant.line, plant.v, plant.b, plant.l, plant.trait1, plant.trait2, c2.bred, 0].map(Number)
+      );
+      expect(await c2.nft.ownerOf(5)).to.equal(c2.player.address);
+    });
 
-    const passportSig = "4xYz9UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d6hW7q9mZ3x2y9p";
-    await game.connect(player).stampSolanaPassport(3, passportSig);
-    expect((await nft.getSeed(3)).solanaPassport).to.equal(passportSig);
+    it("cycles come from traits: none 1, Perennial 2, Evergreen 3, the higher wins; then 'plant exhausted'", async function () {
+      const c = await setup();
+      const cases = [[0, 0, 1], [11, 0, 2], [0, 18, 3], [11, 18, 3], [4, 11, 2]];
+      for (const [t1, t2, cycles] of cases) {
+        await c.game.mintFor(c.player.address, fullSeed({ line: 9, trait1: t1, trait2: t2, breeder: c.player.address }));
+        const id = await c.nft.nextId();
+        for (let i = 0; i < cycles; i++) {
+          await c.game.settleWith(await request(c, id), findReturnRng((d) => d >= 10n, BigInt(i + 1)));
+          expect(Number((await c.nft.getSeed(id)).harvestsUsed)).to.equal(i + 1);
+        }
+        await expect(c.game.connect(c.player).harvest(id), `traits ${t1}/${t2}`).to.be.revertedWith("plant exhausted");
+      }
+    });
+
+    it("rejects a non-owner and a second pending harvest of the same plant", async function () {
+      const c = await setup();
+      await expect(c.game.connect(c.other).harvest(1)).to.be.revertedWith("not owner");
+      await c.game.connect(c.player).harvest(1);
+      await expect(c.game.connect(c.player).harvest(1)).to.be.revertedWith("harvest pending");
+      await c.game.settleWith(2, 1n); // settled by a stranger: still fine
+      await c.game.connect(c.player).harvest(1);
+    });
   });
 });
