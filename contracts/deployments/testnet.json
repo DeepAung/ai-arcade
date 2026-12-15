@@ -2,11 +2,12 @@
   "network": "kubTestnet",
   "chainId": 25925,
   "deployer": "0xeEb11bCa148FE38f626DB111b2E2d5dbfeFEeB10",
-  "deployedAt": "2026-12-15T08:47:14.643Z",
+  "deployedAt": "2026-12-15T09:20:37.384Z",
   "contracts": {
-    "MockUSDT": "0xD27a2ba5f10bD6f218abA6381363d9A5e3479b9d",
-    "GroveToken": "0x7CCDeA044eAf131bdC7b84C1B3ad242247CEc8b5",
-    "PixelGroveNFT": "0x38105bf5C47de8d994b94D0B4088ee02C0400C80",
-    "PixelGroveGame": "0x257A6F9B61abc9e671113a7Ae199317F1911a857"
+    "MockUSDT": "0xeF393E50c51250749FcC4Ba59989C2789D43f85C",
+    "PixelGroveNFT": "0x3Cd5B17c4eDB7f3e82ef588d558C91B30E0A16Be",
+    "PixelGroveGame": "0xD6f457493646d0fbc670BF074a9dB9b4EfBF13eb",
+    "PixelGroveMarket": "0xF7b28760Dd171C335bCe3F4712a5b1B290B605d8",
+    "SolanaGreenhousePass": "0xA0265827ed56e5EAe8Fd581abE390282024C1ECB"
   }
 }
