@@ -1,6 +1,7 @@
 import React from "react";
 import { TIER_CONFIG } from "@/game/data";
 import type { Tier } from "@/game/types";
+import type { TierId } from "@/game/spec";
 
 export function formatRemaining(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -12,13 +13,14 @@ export function formatRemaining(ms: number): string {
   return `${h}h ${m % 60}m`;
 }
 
-/** Rarity badge: color is always paired with the tier name. */
-export function TierBadge({ tier }: { tier: Tier }) {
+/** Rarity badge for a fruit tier (rev 2, lowercase) or an old species tier. Color is always paired with the tier name. */
+export function TierBadge({ tier }: { tier: Tier | TierId }) {
+  const name = (tier.charAt(0).toUpperCase() + tier.slice(1)) as Tier;
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-[3px] border px-1 font-pixel text-[9px] leading-[13px] ${TIER_CONFIG[tier].badgeClass}`}
+      className={`inline-flex shrink-0 items-center rounded-[3px] border px-1 font-pixel text-[9px] leading-[13px] ${TIER_CONFIG[name].badgeClass}`}
     >
-      {tier}
+      {name}
     </span>
   );
 }

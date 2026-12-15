@@ -1,15 +1,88 @@
 "use client";
 
 import React from "react";
-import { FRUIT_COLORS, LEAF_COLORS, SPECIES_MAP, TIER_CONFIG } from "@/game/data";
-import type { MutationType, SeedGenome } from "@/game/types";
+import { FRUIT_COLORS, LEAF_COLORS, SPECIES_MAP } from "@/game/data";
+import type { SeedGenome } from "@/game/types";
+import { LOCI, expressLine, type LineDef, type Look, type MutationId, type Seed } from "@/game/spec";
+
+type Palette = Pick<(typeof LEAF_COLORS)[number], "light" | "main" | "dark">;
+type Canopy = "round" | "pine" | "palm" | "crystal" | "weeping" | "lotus";
+
+/** What a plant looks like in rev 2: the LOCKED looks of its line (5 loci) plus the seed's own traits. */
+export interface PlantArt {
+  canopy: Canopy;
+  leaf: Palette;
+  /** Second colour of a two-tone leaf or fruit. */
+  leaf2?: Palette;
+  fruit: Palette;
+  fruit2?: Palette;
+  shape: "star" | "spiky" | "pear" | "round";
+  traits: readonly string[];
+}
+
+// Colours of the 12 leaf and 12 fruit alleles, keyed by allele id (light, main, dark).
+const LEAF_ART: Record<string, Palette> = {
+  forest: { light: "#5b8c3a", main: "#3f6212", dark: "#1c2e0a" },
+  leaf: { light: "#86efac", main: "#22c55e", dark: "#14532d" },
+  lime: { light: "#d9f99d", main: "#84cc16", dark: "#3f6212" },
+  olive: { light: "#e7e5a4", main: "#7c8a2e", dark: "#3f4312" },
+  teal: { light: "#99f6e4", main: "#14b8a6", dark: "#134e4a" },
+  golden: { light: "#fde68a", main: "#eab308", dark: "#713f12" },
+  autumn: { light: "#fed7aa", main: "#ea580c", dark: "#7c2d12" },
+  sky: { light: "#bae6fd", main: "#38bdf8", dark: "#075985" },
+  silver: { light: "#f1f5f9", main: "#cbd5e1", dark: "#64748b" },
+  crimson: { light: "#fecaca", main: "#dc2626", dark: "#7f1d1d" },
+  purple: { light: "#e9d5ff", main: "#a855f7", dark: "#581c87" },
+  midnight: { light: "#c7d2fe", main: "#4338ca", dark: "#1e1b4b" },
+};
+const FRUIT_ART: Record<string, Palette> = {
+  red: { light: "#fda4af", main: "#e11d48", dark: "#881337" },
+  orange: { light: "#fed7aa", main: "#f97316", dark: "#9a3412" },
+  yellow: { light: "#fef08a", main: "#eab308", dark: "#a16207" },
+  lime: { light: "#d9f99d", main: "#84cc16", dark: "#3f6212" },
+  pink: { light: "#fbcfe8", main: "#ec4899", dark: "#9d174d" },
+  coral: { light: "#ffd0c2", main: "#fb7185", dark: "#9f1239" },
+  teal: { light: "#99f6e4", main: "#0d9488", dark: "#134e4a" },
+  blue: { light: "#bfdbfe", main: "#2563eb", dark: "#1e3a8a" },
+  purple: { light: "#e9d5ff", main: "#9333ea", dark: "#581c87" },
+  black: { light: "#a3a3a3", main: "#171717", dark: "#000000" },
+  white_pearl: { light: "#ffffff", main: "#f1f5f9", dark: "#94a3b8" },
+  gold: { light: "#fef08a", main: "#f59e0b", dark: "#b45309" },
+};
+// The 8 tree alleles drawn with the 6 canopy shapes this file has (bush = round, tall = cone).
+const CANOPY_ART: Record<string, Canopy> = {
+  round: "round", bush: "round", tall: "pine", cone: "pine", spreading: "lotus", droop: "weeping", spiky: "crystal", palm: "palm",
+};
+const SHAPE_ART: Record<string, PlantArt["shape"]> = {
+  round: "round", pear: "pear", oval: "pear", cluster: "round", pod: "spiky", star: "star",
+};
+
+const alleleId = (locus: number, look: Look) => LOCI[locus].alleles[look.allele].id;
+const palette = (table: Record<string, Palette>, locus: number, look: Look): Palette => table[alleleId(locus, look)];
+
+/** Art of a line = its locked looks. Every plant and fruit of the line is drawn from this. */
+export function lineArt(line: LineDef): PlantArt {
+  const [tree, leaf, shape, color] = expressLine(line);
+  return {
+    canopy: CANOPY_ART[alleleId(0, tree)] ?? "round",
+    leaf: palette(LEAF_ART, 1, leaf),
+    leaf2: leaf.second === undefined ? undefined : palette(LEAF_ART, 1, { allele: leaf.second }),
+    fruit: palette(FRUIT_ART, 3, color),
+    fruit2: color.second === undefined ? undefined : palette(FRUIT_ART, 3, { allele: color.second }),
+    shape: SHAPE_ART[alleleId(2, shape)] ?? "round",
+    traits: [],
+  };
+}
+
+/** Art of a plant = its line's looks (every plant of a line looks the same) + the seed's own traits. */
+export function plantArt(seed: Seed, line: LineDef): PlantArt {
+  return { ...lineArt(line), traits: seed.traits };
+}
 
 interface PixelTreeProps {
-  genome?: SeedGenome;
+  art?: PlantArt;
   progress: number; // 0..1
-  mode: "empty" | "growing" | "ready" | "withered";
-  isHybrid?: boolean;
-  mutation?: MutationType;
+  mode: "empty" | "growing" | "ready";
   /** Pixel size, or a CSS length such as "100%" to fill the parent. */
   size?: number | string;
   /** Grey, unpurchased shelf pot. */
@@ -19,43 +92,27 @@ interface PixelTreeProps {
 const TERRACOTTA = { rim: "#c2653c", rimLight: "#e07a4f", body: "#9a4a2a", shine: "#b85a35", base: "#5c2a17" };
 const SLATE_POT = { rim: "#6f6a66", rimLight: "#8b8580", body: "#56514d", shine: "#67615c", base: "#36322f" };
 
-export function PixelTree({
-  genome,
-  progress,
-  mode,
-  isHybrid,
-  mutation = "None",
-  size = 112,
-  locked = false,
-}: PixelTreeProps) {
+export function PixelTree({ art, progress, mode, size = 112, locked = false }: PixelTreeProps) {
   const pot = locked ? SLATE_POT : TERRACOTTA;
-  const sp = genome ? SPECIES_MAP[genome.speciesId] : undefined;
-  const rawLeaf = LEAF_COLORS[genome?.leafColor ?? sp?.defaultLeaf ?? 0];
-  const fruitPal = FRUIT_COLORS[genome?.fruitColor ?? sp?.defaultFruit ?? 0];
-  const traits = genome?.traits ?? [];
+  const rawLeaf = art?.leaf ?? LEAF_COLORS[0];
+  const fruitPal = art?.fruit ?? FRUIT_COLORS[0];
+  const fruitAlt = art?.fruit2 ?? fruitPal;
+  const leafAlt = art?.leaf2;
+  const traits = art?.traits ?? [];
   const isAlbino = traits.includes("albino");
   const isVariegated = traits.includes("variegated");
   const isCrystal = traits.includes("crystal_veins");
   const isGlowing = traits.includes("glowing_fruit");
   const isShimmering = traits.includes("shimmering");
-  const tierCfg = sp ? TIER_CONFIG[sp.tier] : TIER_CONFIG.Common;
 
   const leaf = isAlbino
     ? { light: "#ffffff", main: "#e2e8f0", dark: "#94a3b8" }
     : rawLeaf;
 
-  const stage: "empty" | "withered" | "sprout" | "sapling" | "mature" =
-    mode === "empty"
-      ? "empty"
-      : mode === "withered"
-      ? "withered"
-      : mode === "ready"
-      ? "mature"
-      : progress < 0.45
-      ? "sprout"
-      : "sapling";
+  const stage: "empty" | "sprout" | "sapling" | "mature" =
+    mode === "empty" ? "empty" : mode === "ready" ? "mature" : progress < 0.45 ? "sprout" : "sapling";
 
-  const canopy = sp?.canopyShape ?? "round";
+  const canopy = art?.canopy ?? "round";
 
   return (
     <svg
@@ -65,25 +122,9 @@ export function PixelTree({
       shapeRendering="crispEdges"
       className="select-none overflow-visible"
     >
-      {/* Aura glow for high tier / shimmering / mutations */}
-      {(stage === "mature" || isShimmering || mutation !== "None") && (
-        <circle
-          cx="12"
-          cy="11"
-          r="9"
-          fill={
-            mutation === "Rainbow"
-              ? "#f472b6"
-              : mutation === "Starlit"
-              ? "#a855f7"
-              : mutation === "Golden"
-              ? "#fbbf24"
-              : mutation === "Frozen"
-              ? "#38bdf8"
-              : tierCfg.glowHex
-          }
-          opacity={stage === "mature" ? 0.16 : 0.08}
-        />
+      {/* Aura glow of a mature plant (pink when Shimmering) */}
+      {(stage === "mature" || isShimmering) && (
+        <circle cx="12" cy="11" r="9" fill={isShimmering ? "#f472b6" : "#a8a29e"} opacity={stage === "mature" ? 0.16 : 0.08} />
       )}
 
       {/* Terracotta Pixel Pot */}
@@ -97,29 +138,9 @@ export function PixelTree({
       {!locked && <rect x="8" y="16" width="2" height="1" fill="#633e2b" />}
       {!locked && <rect x="13" y="16" width="2" height="1" fill="#3a2216" />}
 
-      {/* Heritage gold rim if NFT */}
-      {genome?.heritageTokenId !== undefined && (
-        <>
-          <rect x="6" y="17" width="12" height="1" fill="#fbbf24" />
-          <rect x="11" y="20" width="2" height="2" fill="#fde047" />
-        </>
-      )}
-
       {/* EMPTY */}
       {stage === "empty" && !locked && (
         <rect x="11" y="15" width="2" height="1" fill="#78523d" opacity="0.6" />
-      )}
-
-      {/* WITHERED */}
-      {stage === "withered" && (
-        <>
-          <rect x="11" y="12" width="2" height="4" fill="#78716c" />
-          <rect x="9" y="11" width="2" height="1" fill="#57534e" />
-          <rect x="13" y="12" width="2" height="1" fill="#57534e" />
-          <rect x="14" y="13" width="1" height="2" fill="#a8a29e" />
-          {/* Rescued seed glint */}
-          <rect x="8" y="14" width="2" height="2" fill="#fbbf24" />
-        </>
       )}
 
       {/* SPROUT */}
@@ -129,12 +150,7 @@ export function PixelTree({
           <rect x="9" y="12" width="2" height="1" fill={leaf.main} />
           <rect x="13" y="12" width="2" height="1" fill={leaf.light} />
           <rect x="11" y="11" width="2" height="2" fill={leaf.light} />
-          {isHybrid && (
-            <>
-              <rect x="7" y="10" width="1" height="1" fill="#fde047" className="animate-pulse" />
-              <rect x="16" y="11" width="1" height="1" fill="#c084fc" className="animate-pulse" />
-            </>
-          )}
+          {leafAlt && <rect x="13" y="12" width="2" height="1" fill={leafAlt.main} />}
         </>
       )}
 
@@ -146,12 +162,7 @@ export function PixelTree({
           <rect x="8" y="9" width="8" height="3" fill={leaf.dark} />
           <rect x="9" y="7" width="6" height="4" fill={leaf.main} />
           <rect x="10" y="6" width="4" height="2" fill={leaf.light} />
-          {isHybrid && (
-            <>
-              <rect x="6" y="8" width="1" height="1" fill="#fde047" />
-              <rect x="17" y="7" width="1" height="1" fill="#38bdf8" />
-            </>
-          )}
+          {leafAlt && <rect x="14" y="9" width="2" height="2" fill={leafAlt.main} />}
         </>
       )}
 
@@ -164,7 +175,7 @@ export function PixelTree({
           <rect x="10" y="14" width="1" height="2" fill="#6b3e24" />
           <rect x="13" y="15" width="1" height="1" fill="#54301a" />
 
-          {/* Canopy by species shape */}
+          {/* Canopy by the line's tree shape */}
           {canopy === "round" && (
             <>
               <rect x="6" y="7" width="12" height="5" fill={leaf.dark} />
@@ -229,6 +240,9 @@ export function PixelTree({
             </>
           )}
 
+          {/* Two-tone leaf: the second colour shows as a patch */}
+          {leafAlt && <rect x="14" y="5" width="3" height="2" fill={leafAlt.main} />}
+
           {/* Variegated marbled leaves */}
           {isVariegated && (
             <>
@@ -249,8 +263,8 @@ export function PixelTree({
           {/* Hanging Fruits */}
           <rect x="7" y="8" width="2" height="2" fill={fruitPal.main} />
           <rect x="7" y="8" width="1" height="1" fill={fruitPal.light} />
-          <rect x="15" y="9" width="2" height="2" fill={fruitPal.main} />
-          <rect x="15" y="9" width="1" height="1" fill={fruitPal.light} />
+          <rect x="15" y="9" width="2" height="2" fill={fruitAlt.main} />
+          <rect x="15" y="9" width="1" height="1" fill={fruitAlt.light} />
           <rect x="11" y="6" width="2" height="2" fill={fruitPal.main} />
           <rect x="11" y="6" width="1" height="1" fill={fruitPal.light} />
 
@@ -262,27 +276,12 @@ export function PixelTree({
             </>
           )}
 
-          {/* Shimmering / Mutation Sparkles */}
-          {(isShimmering || mutation === "Golden" || mutation === "Starlit" || mutation === "Rainbow") && (
+          {/* Shimmering sparkles */}
+          {isShimmering && (
             <>
               <rect x="3" y="4" width="1" height="1" fill="#fef08a" className="animate-ping" />
               <rect x="20" y="5" width="1" height="1" fill="#f472b6" className="animate-pulse" />
               <rect x="12" y="1" width="1" height="1" fill="#38bdf8" className="animate-pulse" />
-            </>
-          )}
-
-          {mutation === "Wet" && (
-            <>
-              <rect x="6" y="12" width="1" height="2" fill="#38bdf8" />
-              <rect x="17" y="11" width="1" height="2" fill="#7dd3fc" />
-            </>
-          )}
-
-          {mutation === "Frozen" && (
-            <>
-              <rect x="6" y="7" width="12" height="1" fill="#e0f2fe" opacity="0.7" />
-              <rect x="9" y="10" width="1" height="2" fill="#bae6fd" />
-              <rect x="15" y="11" width="1" height="2" fill="#bae6fd" />
             </>
           )}
         </>
@@ -291,18 +290,21 @@ export function PixelTree({
   );
 }
 
+/** `genome` is the old wallet-panel seed (ChainPanels); `art` is a rev 2 plant. */
 export function PixelSeedIcon({
   genome,
+  art,
   size = 36,
 }: {
-  genome: SeedGenome;
+  genome?: SeedGenome;
+  art?: PlantArt;
   size?: number;
 }) {
-  const sp = SPECIES_MAP[genome.speciesId];
-  const leaf = LEAF_COLORS[genome.leafColor ?? sp?.defaultLeaf ?? 0];
-  const fruit = FRUIT_COLORS[genome.fruitColor ?? sp?.defaultFruit ?? 0];
-  const isHeritage = genome.heritageTokenId !== undefined;
-  const isSolana = sp?.originChain === "Solana" || genome.originChain === "Solana";
+  const sp = genome ? SPECIES_MAP[genome.speciesId] : undefined;
+  const leaf = art?.leaf ?? LEAF_COLORS[genome?.leafColor ?? sp?.defaultLeaf ?? 0];
+  const fruit = art?.fruit ?? FRUIT_COLORS[genome?.fruitColor ?? sp?.defaultFruit ?? 0];
+  const isHeritage = genome?.heritageTokenId !== undefined;
+  const isSolana = sp?.originChain === "Solana" || genome?.originChain === "Solana";
 
   return (
     <svg
@@ -330,7 +332,7 @@ export function PixelSeedIcon({
       {/* Leaf crest */}
       <rect x="9" y="2" width="3" height="2" fill={leaf.main} />
       <rect x="10" y="2" width="1" height="1" fill={leaf.light} />
-      {genome.traits.includes("shimmering") && (
+      {(art ? art.traits : genome?.traits ?? []).includes("shimmering") && (
         <rect x="2" y="3" width="2" height="2" fill="#fde047" />
       )}
     </svg>
@@ -338,22 +340,17 @@ export function PixelSeedIcon({
 }
 
 export function PixelFruitIcon({
-  speciesId,
-  fruitColor,
-  leafColor,
-  mutation = "None",
+  art,
+  mutation = null,
   size = 32,
 }: {
-  speciesId: string;
-  fruitColor: number;
-  leafColor: number;
-  mutation?: MutationType;
+  art: PlantArt;
+  mutation?: MutationId | null;
   size?: number;
 }) {
-  const sp = SPECIES_MAP[speciesId];
-  const leaf = LEAF_COLORS[leafColor ?? sp?.defaultLeaf ?? 0];
-  const fruit = FRUIT_COLORS[fruitColor ?? sp?.defaultFruit ?? 0];
-  const shape = sp?.fruitShape ?? "round";
+  const leaf = art.leaf;
+  const fruit = art.fruit2 ?? art.fruit;
+  const shape = art.shape;
 
   return (
     <svg
@@ -401,13 +398,13 @@ export function PixelFruitIcon({
         </>
       )}
 
-      {mutation === "Golden" && (
+      {mutation === "golden" && (
         <rect x="2" y="3" width="2" height="2" fill="#fde047" />
       )}
-      {mutation === "Starlit" && (
+      {mutation === "starlit" && (
         <rect x="12" y="3" width="2" height="2" fill="#c084fc" />
       )}
-      {mutation === "Rainbow" && (
+      {mutation === "rainbow" && (
         <rect x="2" y="11" width="2" height="2" fill="#f472b6" />
       )}
     </svg>

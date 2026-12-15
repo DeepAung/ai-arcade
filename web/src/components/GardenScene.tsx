@@ -2,10 +2,10 @@
 
 import React from "react";
 import { Coins, Zap } from "lucide-react";
-import { MUTATION_CONFIG, POT_UNLOCK_COSTS, SPECIES_MAP } from "@/game/data";
-import type { PotState, WeatherType } from "@/game/types";
-import { PixelTree } from "./PixelArt";
-import { TierBadge, formatRemaining } from "./ui";
+import { harvestCycles, isSeedConsumed, type Registry } from "@/game/spec";
+import { POT_COSTS, lineName, type Pot, type Weather } from "@/game/grove";
+import { PixelTree, plantArt } from "./PixelArt";
+import { formatRemaining } from "./ui";
 
 /* ------------------------------------------------------------------ */
 /* Window scene                                                        */
@@ -17,13 +17,26 @@ interface ScenePalette {
   tree: string;
 }
 
-const SCENE_PALETTE: Record<WeatherType, ScenePalette> = {
+const SCENE_PALETTE: Record<Weather, ScenePalette> = {
   Clear: { sky: ["#7cc0e3", "#9ad2ec", "#bfe4f3"], hills: ["#a6d58f", "#79bd69", "#4f9a52"], tree: "#2e6b3f" },
   Rain: { sky: ["#8a9fae", "#9fb2bf", "#b7c6cf"], hills: ["#8fb57f", "#6aa05c", "#478547"], tree: "#2b5e39" },
   Snow: { sky: ["#b9cfdc", "#cfdfe8", "#e3edf2"], hills: ["#f4f8f9", "#e1ecef", "#cddde2"], tree: "#3d6f4f" },
   Meteor: { sky: ["#1e2547", "#2a3463", "#3b4a7d"], hills: ["#3e6b55", "#2f5a45", "#224636"], tree: "#183a2b" },
-  SolarFlare: { sky: ["#f39a38", "#f6b660", "#f9d48c"], hills: ["#a8c77d", "#7fae61", "#548d4a"], tree: "#2f6a3c" },
+  Golden: { sky: ["#f39a38", "#f6b660", "#f9d48c"], hills: ["#a8c77d", "#7fae61", "#548d4a"], tree: "#2f6a3c" },
+  Rainbow: { sky: ["#8fb8de", "#a9cbe8", "#cfe3f3"], hills: ["#a6d58f", "#79bd69", "#4f9a52"], tree: "#2e6b3f" },
 };
+
+/** Short name of a weather, for the HUD chip and the window's label. */
+export const WEATHER_LABEL: Record<Weather, string> = {
+  Clear: "Clear",
+  Rain: "Rain",
+  Snow: "Snow",
+  Golden: "Golden",
+  Meteor: "Meteor shower",
+  Rainbow: "Rainbow",
+};
+
+const RAINBOW_BANDS = ["#e11d48", "#f97316", "#f59e0b", "#22c55e", "#3b82f6", "#8b5cf6"];
 
 const GLASS = { x: 45, y: 14, w: 110, h: 62 };
 const STRIPES = Array.from({ length: 25 }, (_, i) => i * 8);
@@ -80,10 +93,11 @@ function Curtain({ x, flip }: { x: number; flip?: boolean }) {
   );
 }
 
-export function WindowScene({ weather }: { weather: WeatherType }) {
+export function WindowScene({ weather }: { weather: Weather }) {
   const pal = SCENE_PALETTE[weather];
   const night = weather === "Meteor";
   const snowy = weather === "Snow";
+  const golden = weather === "Golden";
 
   return (
     <svg
@@ -159,7 +173,7 @@ export function WindowScene({ weather }: { weather: WeatherType }) {
           </>
         )}
 
-        {weather === "SolarFlare" && (
+        {golden && (
           <>
             <rect x="114" y="14" width="26" height="26" fill="#fff1b8" opacity="0.45" />
             <rect x="119" y="19" width="16" height="16" fill="#fde68a" />
@@ -169,10 +183,20 @@ export function WindowScene({ weather }: { weather: WeatherType }) {
             <rect x="115" y="26" width="3" height="2" fill="#fffbe6" />
             <rect x="136" y="26" width="3" height="2" fill="#fffbe6" />
             {[[58, 24], [74, 18], [90, 30], [148, 22]].map(([sx, sy]) => (
-              <rect key={`${sx}`} x={sx} y={sy} width={2} height={2} fill="#c084fc" className="animate-pulse" />
+              <rect key={`${sx}`} x={sx} y={sy} width={2} height={2} fill="#fffbe6" className="animate-pulse" />
             ))}
           </>
         )}
+
+        {/* Rainbow: six bands arching over the hills */}
+        {weather === "Rainbow" &&
+          RAINBOW_BANDS.map((band, i) => (
+            <g key={band}>
+              <rect x={62 + i} y={25 + i} width={76 - i * 2} height="1" fill={band} />
+              <rect x={58 + i} y={26 + i} width="4" height="8" fill={band} />
+              <rect x={138 - i} y={26 + i} width="4" height="8" fill={band} />
+            </g>
+          ))}
 
         {(weather === "Rain" || snowy) && (
           <>
@@ -268,7 +292,8 @@ export function WindowScene({ weather }: { weather: WeatherType }) {
 export const POTS_PER_SHELF = 4;
 
 interface PotShelvesProps {
-  pots: PotState[];
+  pots: Pot[];
+  registry: Registry;
   now: number;
   coins: number;
   selectedPotId: number;
@@ -276,26 +301,31 @@ interface PotShelvesProps {
   onHarvest: (potId: number) => void;
   onUnlock: (potId: number) => void;
   onFastGrow: (potId: number) => void;
+  onClear: (potId: number) => void;
 }
 
-function potProgress(pot: PotState, now: number): number {
-  if (pot.mode === "ready") return 1;
-  if (pot.mode !== "growing" || pot.durationMs <= 0) return 0;
-  return Math.min(1, Math.max(0, now - pot.plantedAt) / pot.durationMs);
+type PotMode = "empty" | "growing" | "ready";
+
+/** Readiness is read off the clock, so a plant is ready the moment its countdown ends (also after a reload). */
+const potMode = (pot: Pot, now: number): PotMode => (!pot.plant ? "empty" : now >= pot.plant.readyAt ? "ready" : "growing");
+
+function potProgress(pot: Pot, now: number): number {
+  const p = pot.plant;
+  if (!p) return 0;
+  return Math.min(1, Math.max(0, (now - p.plantedAt) / (p.readyAt - p.plantedAt)));
 }
 
-function PotArt({ pot, now, selected, onClick }: { pot: PotState; now: number; selected: boolean; onClick: () => void }) {
-  const sp = pot.genome ? SPECIES_MAP[pot.genome.speciesId] : undefined;
-  const hiddenHybrid = pot.mode === "growing" && pot.isHybrid;
+function PotArt({ pot, registry, now, selected, onClick }: { pot: Pot; registry: Registry; now: number; selected: boolean; onClick: () => void }) {
+  const mode = potMode(pot, now);
+  const plant = pot.plant;
+  const name = plant ? lineName(registry, plant.seed.line) : "plant";
   const label = !pot.unlocked
     ? `Pot ${pot.id + 1}, locked`
-    : pot.mode === "empty"
+    : mode === "empty"
     ? `Pot ${pot.id + 1}, empty — plant a seed`
-    : pot.mode === "ready"
-    ? `Pot ${pot.id + 1}, ${sp?.name ?? "tree"} ready to harvest`
-    : pot.mode === "withered"
-    ? `Pot ${pot.id + 1}, withered — salvage seed`
-    : `Pot ${pot.id + 1}, ${hiddenHybrid ? "mystery hybrid" : sp?.name ?? "plant"} growing`;
+    : mode === "ready"
+    ? `Pot ${pot.id + 1}, ${name} ready to harvest`
+    : `Pot ${pot.id + 1}, ${name} growing`;
 
   return (
     <button
@@ -308,29 +338,17 @@ function PotArt({ pot, now, selected, onClick }: { pot: PotState; now: number; s
     >
       {/* Status badge */}
       <div className="absolute left-1/2 top-0 z-10 -translate-x-1/2">
-        {hiddenHybrid ? (
-          <span className="rounded-[3px] border border-violet-400 bg-violet-50 px-1 font-pixel text-[9px] leading-[13px] text-violet-800">
-            Hybrid ?
+        {mode === "ready" && (
+          <span className="rounded-[3px] border border-harvest-dark bg-[#fdf0c4] px-1 font-pixel text-[9px] leading-[13px] text-amber-900">
+            Ready
           </span>
-        ) : pot.mode === "ready" && sp ? (
-          <TierBadge tier={sp.tier} />
-        ) : pot.mode === "withered" ? (
-          <span className="rounded-[3px] border border-coral bg-red-50 px-1 font-pixel text-[9px] leading-[13px] text-[#a43c35]">
-            Withered
-          </span>
-        ) : null}
+        )}
       </div>
-      <div
-        className={`aspect-square w-full max-w-[128px] ${
-          pot.mode === "ready" ? "animate-float-slow" : ""
-        }`}
-      >
+      <div className={`aspect-square w-full max-w-[128px] ${mode === "ready" ? "animate-float-slow" : ""}`}>
         <PixelTree
-          genome={hiddenHybrid ? undefined : pot.genome}
+          art={plant ? plantArt(plant.seed, registry.lines[plant.seed.line]) : undefined}
           progress={potProgress(pot, now)}
-          mode={pot.mode}
-          isHybrid={pot.isHybrid}
-          mutation={pot.mutation}
+          mode={mode}
           locked={!pot.unlocked}
           size="100%"
         />
@@ -339,17 +357,12 @@ function PotArt({ pot, now, selected, onClick }: { pot: PotState; now: number; s
   );
 }
 
-function PotLabel({
-  pot,
-  now,
-  coins,
-  onPlant,
-  onHarvest,
-  onUnlock,
-  onFastGrow,
-}: Omit<PotShelvesProps, "pots" | "selectedPotId"> & { pot: PotState }) {
+function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onUnlock, onFastGrow, onClear }: Omit<PotShelvesProps, "pots" | "selectedPotId"> & { pot: Pot }) {
+  const mode = potMode(pot, now);
+  const plant = pot.plant;
+
   if (!pot.unlocked) {
-    const cost = POT_UNLOCK_COSTS[pot.id];
+    const cost = POT_COSTS[pot.id];
     return (
       <button
         type="button"
@@ -363,7 +376,7 @@ function PotLabel({
     );
   }
 
-  if (pot.mode === "empty") {
+  if (mode === "empty" || !plant) {
     return (
       <button type="button" onClick={() => onPlant(pot.id)} className="btn btn-sm btn-forest w-full max-w-[104px]">
         + Plant
@@ -371,66 +384,75 @@ function PotLabel({
     );
   }
 
-  if (pot.mode === "ready") {
-    const sp = pot.genome ? SPECIES_MAP[pot.genome.speciesId] : undefined;
-    const mut = pot.mutation !== "None" ? MUTATION_CONFIG[pot.mutation] : null;
+  if (mode === "ready") {
+    // Starting seeds regrow forever; a bred plant shows how many harvests it has left.
+    const cycles = isSeedConsumed(plant.seed) ? ` · ${plant.cycle + 1}/${harvestCycles(plant.seed.traits)}` : "";
     return (
       <div className="flex w-full max-w-[112px] flex-col items-center gap-1">
         <button type="button" onClick={() => onHarvest(pot.id)} className="btn btn-sm w-full">
           Harvest
         </button>
         <span className="w-full truncate text-center text-[10px] font-semibold text-cream">
-          {mut ? `${mut.emoji} ${mut.label} ×${mut.mult}` : pot.genome?.cultivarName ?? sp?.name}
-          {pot.maxHarvests > 1 && ` · ${pot.harvestsDone + 1}/${pot.maxHarvests}`}
+          {lineName(registry, plant.seed.line)}
+          {cycles}
         </span>
+        {!isSeedConsumed(plant.seed) && <RemovePlant onClick={() => onClear(pot.id)} />}
       </div>
-    );
-  }
-
-  if (pot.mode === "withered") {
-    return (
-      <button type="button" onClick={() => onHarvest(pot.id)} className="btn btn-sm btn-coral w-full max-w-[104px]">
-        Salvage
-      </button>
     );
   }
 
   const progress = potProgress(pot, now);
-  const remaining = Math.max(0, pot.durationMs - (now - pot.plantedAt));
+  const remaining = Math.max(0, plant.readyAt - now);
   return (
-    <div className="flex w-full max-w-[112px] items-center gap-1">
-      <div className="min-w-0 flex-1">
-        <div className="progress-track">
-          <div className="h-full bg-leaf transition-[width] duration-200" style={{ width: `${Math.round(progress * 100)}%` }} />
+    <div className="flex w-full max-w-[112px] flex-col items-center gap-1">
+      <div className="flex w-full items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <div className="progress-track">
+            <div className="h-full bg-leaf transition-[width] duration-200" style={{ width: `${Math.round(progress * 100)}%` }} />
+          </div>
+          <div className="mt-0.5 text-center text-[11px] font-bold tabular-nums text-cream">
+            {formatRemaining(remaining)}
+          </div>
         </div>
-        <div className="mt-0.5 text-center text-[11px] font-bold tabular-nums text-cream">
-          {formatRemaining(remaining)}
-        </div>
+        <button
+          type="button"
+          onClick={() => onFastGrow(pot.id)}
+          className="btn btn-sm btn-sky !min-h-6 !px-1"
+          title="Instant bloom (demo)"
+          aria-label="Instant bloom (demo)"
+        >
+          <Zap className="h-3 w-3" aria-hidden />
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={() => onFastGrow(pot.id)}
-        className="btn btn-sm btn-sky !min-h-6 !px-1"
-        title="Instant bloom (demo)"
-        aria-label="Instant bloom (demo)"
-      >
-        <Zap className="h-3 w-3" aria-hidden />
-      </button>
+      {!isSeedConsumed(plant.seed) && <RemovePlant onClick={() => onClear(pot.id)} />}
     </div>
   );
 }
 
+/** Frees the pot of a starter plant; the starter seed itself stays in the bag. */
+function RemovePlant({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="font-pixel text-[9px] leading-[13px] text-cream/80 underline hover:text-white"
+    >
+      Remove plant
+    </button>
+  );
+}
+
 export function PotShelves(props: PotShelvesProps) {
-  const { pots, now, selectedPotId, onPlant, onHarvest } = props;
-  const shelves: PotState[][] = [];
+  const { pots, selectedPotId, onPlant, onHarvest, onUnlock } = props;
+  const shelves: Pot[][] = [];
   for (let i = 0; i < pots.length; i += POTS_PER_SHELF) {
     shelves.push(pots.slice(i, i + POTS_PER_SHELF));
   }
 
-  const onPotClick = (pot: PotState) => {
-    if (!pot.unlocked) props.onUnlock(pot.id);
-    else if (pot.mode === "empty") onPlant(pot.id);
-    else if (pot.mode === "ready" || pot.mode === "withered") onHarvest(pot.id);
+  const onPotClick = (pot: Pot) => {
+    if (!pot.unlocked) onUnlock(pot.id);
+    else if (!pot.plant) onPlant(pot.id);
+    else if (potMode(pot, props.now) === "ready") onHarvest(pot.id);
   };
 
   return (
@@ -442,8 +464,9 @@ export function PotShelves(props: PotShelvesProps) {
               <PotArt
                 key={pot.id}
                 pot={pot}
-                now={now}
-                selected={pot.id === selectedPotId && pot.unlocked && pot.mode === "empty"}
+                registry={props.registry}
+                now={props.now}
+                selected={pot.id === selectedPotId && pot.unlocked && !pot.plant}
                 onClick={() => onPotClick(pot)}
               />
             ))}
