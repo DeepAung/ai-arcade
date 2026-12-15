@@ -50,9 +50,9 @@ export interface SeedChainInfo {
   tokenId?: number;
   /** The roll that minted this seed (0 for minted starting seeds). Grow time uses rngOf(rollId). */
   rollId: bigint;
-  /** Harvest cycles already used (the chain records it for bred plants only). */
+  /** Harvest cycles already used (the chain records it for bred plants only, also on a base line). */
   harvestsUsed: number;
-  /** Parent token ids (0 for starting seeds). */
+  /** Parent token ids (0 for starting seeds: the chain's mark of a seed that is never used up). */
   parentA: number;
   parentB: number;
   /** Token id this seed was returned from (0 if none). */
@@ -72,6 +72,8 @@ export interface Seed {
   genes: Genes;
   /** At most 2 trait ids, in chain slot order (trait1, trait2). Breeding draws use the slot, nothing else does. */
   traits: readonly string[];
+  /** True for a starting seed (mintBaseSeed, makeSeed). Only a starting seed is never used up; absent or false = a bred seed. */
+  starter?: boolean;
   chain?: SeedChainInfo;
 }
 
@@ -156,8 +158,8 @@ export interface Fruit {
 
 export interface HarvestResult {
   fruits: Fruit[];
-  /** True when the chain mints a returned seed this cycle (bred lines only, 10%). Mirrors HarvestResolved.seedReturned != 0. */
+  /** True when the chain mints a returned seed this cycle (bred plants only, 10%; never a starting seed). Mirrors HarvestResolved.seedReturned != 0. */
   seedReturned: boolean;
-  /** Total harvest cycles this plant gives (1-3). Base plants on chain: unlimited, see harvestsLeft(). */
+  /** Total harvest cycles this plant gives (1-3). Plants from starting seeds: unlimited, see harvestsLeft(). */
   cycles: number;
 }

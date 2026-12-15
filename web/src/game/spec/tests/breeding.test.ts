@@ -349,13 +349,25 @@ test("breed is deterministic: same reveal, same child", () => {
   assert.notDeepEqual(x.child, breed(seedOf("pear"), seedOf("lemon"), rev("other"), REG).child);
 });
 
-test("starting seeds carry the line's FIRST signature trait and are not used up (config flag)", () => {
+test("only starting seeds are never used up: every bred seed is, also a fallback child that lands on a base line", () => {
   assert.deepEqual(seedOf("apple").traits, ["glossy"]);
   assert.deepEqual(seedOf("pear").traits, ["big_leaves"]);
   assert.deepEqual(seedOf("moon_lychee").traits, ["glowing_fruit"]);
-  assert.equal(isSeedConsumed(line("apple")), false);
-  assert.equal(isSeedConsumed(line("apple"), { ...DEFAULT_PARAMS, baseSeedsReusable: false }), true);
-  const { line: z } = discover(seedOf("apple"), seedOf("fig"), "cs");
-  assert.equal(isSeedConsumed(z), true);
+  assert.equal(isSeedConsumed(seedOf("apple")), false);
+  assert.equal(isSeedConsumed(seedOf("apple"), { ...DEFAULT_PARAMS, baseSeedsReusable: false }), true);
+  assert.equal(isSeedConsumed({ ...seedOf("apple"), starter: undefined }), true, "no mark = a bred seed");
+  const fallbacks: string[] = [];
+  for (let i = 0; i < 300; i++) {
+    const { child, outcome } = breed(seedOf("apple"), seedOf("fig"), rev(`cs${i}`), REG);
+    assert.equal(isSeedConsumed(child), true, outcome);
+    if (outcome === "parentA" || outcome === "parentB") {
+      fallbacks.push(child.line);
+      assert.ok(child.line === "apple" || child.line === "fig");
+    }
+  }
+  assert.ok(fallbacks.includes("apple") && fallbacks.includes("fig"), "both base lines get bred children");
+  assert.equal(isSeedConsumed(breed(seedOf("apple"), seedOf("apple"), rev("cs"), REG).child), true, "same-line child");
+  const { line: z, child } = discover(seedOf("apple"), seedOf("fig"), "csd");
+  assert.equal(isSeedConsumed(child), true);
   assert.throws(() => makeSeed(z), "makeSeed is for base lines only");
 });

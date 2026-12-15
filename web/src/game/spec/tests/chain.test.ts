@@ -10,6 +10,9 @@ import {
   decodeGenotype,
   encodeGenotype,
   expressSeed,
+  harvest,
+  harvestsLeft,
+  isSeedConsumed,
   lineFromChain,
   registryFromChain,
   seedFromChain,
@@ -17,6 +20,7 @@ import {
   traitToChain,
   type ChainLine,
 } from "../index.ts";
+import { rev } from "./helpers.ts";
 
 // Base lines as the contract constructor sets them: _baseLine(name, muV, muB, muL, h2, sig1, sig2, genotype).
 const CHAIN_BASE: readonly [string, number, number, number, number, number, number, bigint][] = [
@@ -141,7 +145,33 @@ test("seedFromChain: genes, traits in slot order, chain info; the line must be l
   const base = seedFromChain({ line: 1, v: 5, b: 5, l: 5, trait1: 1, trait2: 0, harvestsUsed: 0, parentA: 0, parentB: 0, cloneOf: 0, rollId: 0 }, reg);
   assert.deepEqual(base.traits, ["glossy"]);
   assert.equal(base.chain?.tokenId, undefined);
+  assert.equal(s.starter, false);
+  assert.equal(base.starter, true);
   assert.throws(() => seedFromChain({ line: 10, v: 0, b: 0, l: 0, trait1: 0, trait2: 0, harvestsUsed: 0, parentA: 0, parentB: 0, cloneOf: 0, rollId: 0 }, reg));
+});
+
+test("on chain only a seed without parents is a starting seed: a bred seed on a base line is used up like any other", () => {
+  const reg = registryFromChain(CHAIN_BASE.map((_, i) => [i + 1, chainBase(i)] as const));
+  const apple = { line: 1n, v: 5n, b: 5n, l: 5n, trait1: 1n, trait2: 0n, cloneOf: 0n, rollId: 7n };
+  const start = seedFromChain({ ...apple, harvestsUsed: 0n, parentA: 0n, parentB: 0n }, reg);
+  const fallback = seedFromChain({ ...apple, harvestsUsed: 0n, parentA: 2n, parentB: 5n }, reg);
+  const copy = seedFromChain({ ...apple, harvestsUsed: 0n, parentA: 2n, parentB: 5n, cloneOf: 12n }, reg);
+  const used = seedFromChain({ ...apple, harvestsUsed: 1n, parentA: 2n, parentB: 5n }, reg);
+  assert.equal(isSeedConsumed(start), false);
+  assert.equal(harvestsLeft(start), Infinity);
+  for (const s of [fallback, copy]) {
+    assert.equal([s.line, s.depth, s.starter].join(), "apple,0,false");
+    assert.equal(isSeedConsumed(s), true);
+    assert.equal(harvestsLeft(s), 1);
+  }
+  assert.equal(harvestsLeft(used), 0);
+  let found = false;
+  for (let i = 0; i < 200; i++) {
+    const r = rev(`csr${i}`);
+    if (harvest(fallback, r, {}, reg).seedReturned) found = true;
+    assert.equal(harvest(start, r, {}, reg).seedReturned, false, "a starting seed never returns a seed");
+  }
+  assert.ok(found, "a bred plant on a base line can return a seed");
 });
 
 test("registryFromChain keeps the first entry for an id (never overwrites)", () => {
