@@ -50,7 +50,7 @@ import {
   type TxPhase,
   type WorldRecord,
 } from "./grove";
-import { connectInjectedKubWallet, connectWalletConnectKub, isKubChain, switchToKubNetwork } from "./kubClient";
+import { assertKubNetwork, connectInjectedKubWallet, connectWalletConnectKub, isKubChain, switchToKubNetwork } from "./kubClient";
 import { type MarketListing, txBuyListing, txCancelListing, txListSeed } from "./market";
 import { txClaimPass } from "./solanaPass";
 import type { PassAttestation } from "@/lib/solana/pass";
@@ -207,9 +207,12 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
         setError(e.message);
         throw e;
       }
-      if (wrongNetwork) {
-        const e = new Error(`Wallet is on another network — switch to ${KUB_NET.name} first`);
-        setError(e.message);
+      try {
+        await assertKubNetwork(provider);
+        setWrongNetwork(false);
+      } catch (e) {
+        setWrongNetwork(true);
+        setError(chainErrorText(e));
         throw e;
       }
       const id = nextId.current++;
@@ -238,7 +241,7 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
         setInFlight((n) => n - 1);
       }
     },
-    [provider, refresh, wrongNetwork],
+    [provider, refresh],
   );
 
   const mintBaseSeed = useCallback((lineId: number) => run(`Mint ${registryRef.current.lines[chainLineKey(lineId)]?.name ?? `line ${lineId}`} seed`, (p, on) => txMintBaseSeed(p, lineId, on)), [run]);

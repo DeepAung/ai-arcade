@@ -66,6 +66,14 @@ export function isKubChain(chainId: number | undefined): boolean {
   return chainId === KUB_NET.id;
 }
 
+/** Reads the wallet's live chain (not the value cached at connect time) and throws unless it is the app's KUB network. */
+export async function assertKubNetwork(provider: BrowserProvider): Promise<void> {
+  const chainId = parseInt((await provider.send("eth_chainId", [])) as string, 16);
+  if (!isKubChain(chainId)) {
+    throw new Error(`Your wallet is on another network (chain ${chainId}). Switch it to ${KUB_NET.name} (chain ${KUB_NET.id}) and try again.`);
+  }
+}
+
 /**
  * One-tap network switch, run only from the explicit "Switch network" button (never automatic):
  * asks the wallet to switch, and to add the chain first when the wallet does not know it.
@@ -236,13 +244,20 @@ async function swapParams(provider: BrowserProvider, tokenIn: string, tokenOut: 
   };
 }
 
+/** Dry-runs the swap on the public RPC (the same one that quoted it) as the player, so a bad wallet RPC cannot break the check. */
+async function simulateSwap(params: Awaited<ReturnType<typeof swapParams>>, value: bigint): Promise<void> {
+  const router = new Contract(CONTRACTS.kublerxRouter, KUBLERX_ROUTER_ABI, getReadProvider());
+  await router.exactInputSingle.staticCall(params, { from: params.recipient, value });
+}
+
 /** KUB -> USDT in one tx: the router wraps the KUB sent as value. */
 export async function txSwapKubToUsdt(provider: BrowserProvider, kubAmount: string): Promise<string> {
   if (!IS_MAINNET) throw new Error("The KUBLERX KKUB/USDT pool is Mainnet-only. Use the Test USDT faucet on Testnet.");
+  await assertKubNetwork(provider);
   const amountIn = parseEther(kubAmount);
   const params = await swapParams(provider, CONTRACTS.kkub, CONTRACTS.usdt, amountIn);
   const router = new Contract(CONTRACTS.kublerxRouter, KUBLERX_ROUTER_ABI, await provider.getSigner());
-  await router.exactInputSingle.staticCall(params, { value: amountIn });
+  await simulateSwap(params, amountIn);
   const tx = await router.exactInputSingle(params, { value: amountIn, ...(await legacyGasOpts()) });
   await tx.wait();
   return tx.hash as string;
@@ -259,6 +274,7 @@ export async function txSwapUsdtToKub(
   onStatus?: (msg: string) => void,
 ): Promise<{ hashes: string[]; unwrapped: boolean; kkubOut: string }> {
   if (!IS_MAINNET) throw new Error("The KUBLERX KKUB/USDT pool is Mainnet-only.");
+  await assertKubNetwork(provider);
   const signer = await provider.getSigner();
   const me = await signer.getAddress();
   const amountIn = parseUnits(usdtAmount, 6);
@@ -277,7 +293,7 @@ export async function txSwapUsdtToKub(
   const params = await swapParams(provider, CONTRACTS.usdt, CONTRACTS.kkub, amountIn);
   const router = new Contract(CONTRACTS.kublerxRouter, KUBLERX_ROUTER_ABI, signer);
   onStatus?.(`Swapping ${usdtAmount} USDT → KKUB on KUBLERX...`);
-  await router.exactInputSingle.staticCall(params);
+  await simulateSwap(params, 0n);
   const swapTx = await router.exactInputSingle(params, await legacyGasOpts());
   await swapTx.wait();
   hashes.push(swapTx.hash as string);
