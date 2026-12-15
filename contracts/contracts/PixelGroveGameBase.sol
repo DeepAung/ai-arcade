@@ -332,10 +332,10 @@ abstract contract PixelGroveGameBase {
         pendingRolls[rollId] = PendingRoll({
             player: msg.sender,
             rollKind: 2,
-            lineA: 0,
+            lineA: plant.line, // snapshot for world records
             lineB: 0,
             vA: 0,
-            bA: 0,
+            bA: plant.b,
             lA: 0,
             vB: 0,
             bB: 0,
@@ -357,6 +357,50 @@ abstract contract PixelGroveGameBase {
             (bool ok, ) = msg.sender.call{value: msg.value - rFee}("");
             require(ok, "refund");
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4b. World records: heaviest fruit per line.
+    //     Weight is computed in the browser from the stored rng, so the chain cannot recompute it cheaply.
+    //     The chain checks what it can: the harvest roll is settled, was requested by the caller, belongs to
+    //     a plant of this line, the fruit index exists (1 + B/5 fruits), and the weight is under a hard ceiling
+    //     (line W0 x 1.3 x 5). The exact weight is trusted but public: anyone recomputes it from rngOf(rollId).
+    // -------------------------------------------------------------------------
+    struct WorldRecord {
+        uint32 weightG;
+        uint8 fruit;
+        uint64 rollId;
+        uint64 at;
+        address owner;
+    }
+    mapping(uint16 => WorldRecord) public records; // line id => heaviest fruit claimed so far
+    uint256 public constant RECORD_MAX_MULT_PERMILLE = 6_500; // 1.3 (B = 10) x 5 (log-normal tail), of W0
+
+    event RecordBroken(
+        uint16 indexed lineId, address indexed owner, uint32 weightG, uint64 rollId, uint8 fruit, uint32 previousWeightG
+    );
+
+    function claimRecord(uint256 rollId, uint8 fruit, uint32 weightG) external {
+        PendingRoll storage r = pendingRolls[rollId];
+        require(r.rollKind == 2 && r.settled, "not a settled harvest");
+        require(r.player == msg.sender, "not your harvest");
+        require(fruit < 1 + r.bA / 5, "no such fruit");
+        uint16 lineId = r.lineA;
+        require(
+            weightG > 0 && uint256(weightG) * 1000 <= uint256(lines[lineId].w0g) * RECORD_MAX_MULT_PERMILLE,
+            "weight out of range"
+        );
+        WorldRecord storage rec = records[lineId];
+        require(weightG > rec.weightG, "not heavier");
+        uint32 previous = rec.weightG;
+        records[lineId] = WorldRecord({weightG: weightG, fruit: fruit, rollId: uint64(rollId), at: uint64(block.timestamp), owner: msg.sender});
+        emit RecordBroken(lineId, msg.sender, weightG, uint64(rollId), fruit, previous);
+    }
+
+    /// @notice Records of lines 1..lineCount-1 in line order (weightG 0 = no record yet).
+    function allRecords() external view returns (WorldRecord[] memory out) {
+        out = new WorldRecord[](lines.length - 1);
+        for (uint256 i = 1; i < lines.length; i++) out[i - 1] = records[uint16(i)];
     }
 
     // -------------------------------------------------------------------------
