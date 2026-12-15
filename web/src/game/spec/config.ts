@@ -48,6 +48,19 @@ export interface Params {
   auctionFeePct: number;
   /** Flat Codex trophy buyout for a fruit above the merchant cap (plus a permanent Codex display). */
   codexTrophyCoins: number;
+  // Goals (goals.ts): daily order board and login streak. Off chain, all seasonal.
+  /** Orders per day: min..max (inclusive). */
+  orderCount: readonly [number, number];
+  /** Order reward in percent of the goods' merchant value: min..max (inclusive). Stardew pays 3x; brief: 2-3x. */
+  orderRewardPct: readonly [number, number];
+  /** Minimum tier asked: weights for Common, Uncommon, Rare. */
+  orderTierWeights: readonly [number, number, number];
+  /** Minimum quality asked: weights for Poor, Normal, Silver, Gold, Iridium. */
+  orderQualityWeights: readonly [number, number, number, number, number];
+  /** Fruit count asked, min..max, per minimum tier (Common, Uncommon, Rare). */
+  orderFruitCount: readonly [readonly [number, number], readonly [number, number], readonly [number, number]];
+  /** Login streak rewards for days 1..7 (day 7 is the capstone). A week = 120 (Bloom Feed at 40), under 2 base harvests (~130). */
+  streakRewards: readonly { coins: number; items: readonly string[] }[];
 }
 
 /** Price table from the first spec draft (Block 2), kept for reference and for switching back. */
@@ -88,6 +101,20 @@ export const DEFAULT_PARAMS: Params = {
   merchantCapCoins: 16000,
   auctionFeePct: 5,
   codexTrophyCoins: 25000,
+  orderCount: [3, 5],
+  orderRewardPct: [200, 300],
+  orderTierWeights: [60, 30, 10],
+  orderQualityWeights: [0, 40, 40, 20, 0],
+  orderFruitCount: [[2, 4], [1, 2], [1, 1]],
+  streakRewards: [
+    { coins: 5, items: [] },
+    { coins: 5, items: [] },
+    { coins: 10, items: [] },
+    { coins: 10, items: [] },
+    { coins: 10, items: [] },
+    { coins: 10, items: [] },
+    { coins: 30, items: ["bloom_feed"] },
+  ],
 };
 
 /** Highest accepted demo multiplier. */
