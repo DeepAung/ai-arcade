@@ -1,8 +1,6 @@
 const { expect } = require("chai");
 const { ethers, network } = require("hardhat");
-const {
-  deployTestnet, seedParams, fundAndApprove, mintWith, mintSeed, topUpGrove, mine, nextDay,
-} = require("./helpers");
+const { deployTestnet, fundAndApprove, mine, nextDay } = require("./helpers");
 
 const advance = (seconds) => network.provider.send("evm_increaseTime", [seconds]).then(() => mine(1));
 
@@ -47,69 +45,6 @@ describe("Hardening", function () {
     });
   });
 
-  describe("mint fee is mandatory", function () {
-    it("reverts below the fee, mints nothing, and leaves the balance untouched", async function () {
-      const { player, token, nft, game } = await deployTestnet();
-      await expect(game.connect(player).mintHeritageSeed(seedParams({ tier: 2 }))).to.be.revertedWith(
-        "insufficient GROVE"
-      );
-
-      const fee = await game.mintFeeForTier(2);
-      await game.connect(player).claimHarvestCoins(fee - 1n);
-      await expect(game.connect(player).mintHeritageSeed(seedParams({ tier: 2 }))).to.be.revertedWith(
-        "insufficient GROVE"
-      );
-      expect(await token.balanceOf(player.address)).to.equal(fee - 1n);
-      expect(await nft.nextId()).to.equal(0);
-    });
-
-    it("a balance of exactly the fee mints and burns it all", async function () {
-      const { player, token, nft, game } = await deployTestnet();
-      await topUpGrove(game, player, 3);
-      await game.connect(player).mintHeritageSeed(seedParams({ tier: 3 }));
-      expect(await token.balanceOf(player.address)).to.equal(0);
-      expect(await nft.nextId()).to.equal(1);
-    });
-
-    it("an insufficient-balance mint does not register a First-Discoverer entry", async function () {
-      const { player, game } = await deployTestnet();
-      const key = ethers.keccak256(ethers.solidityPacked(["uint16", "uint8"], [13, 11]));
-      await expect(game.connect(player).mintHeritageSeed(seedParams({ speciesCode: 13, trait1: 11 }))).to.be.reverted;
-      expect((await game.discoveries(key)).discoverer).to.equal(ethers.ZeroAddress);
-    });
-  });
-
-  describe("cultivar name cap (128 bytes)", function () {
-    it("mintHeritageSeed accepts 128 bytes and rejects 129", async function () {
-      const { player, game } = await deployTestnet();
-      expect(await game.MAX_NAME_BYTES()).to.equal(128);
-      await mintWith(game, player, seedParams({ cultivarName: "a".repeat(128) }));
-      await topUpGrove(game, player, 2);
-      await expect(
-        game.connect(player).mintHeritageSeed(seedParams({ cultivarName: "a".repeat(129) }))
-      ).to.be.revertedWith("name too long");
-    });
-
-    it("counts UTF-8 bytes, not characters (Thai is 3 bytes per char)", async function () {
-      const { player, game } = await deployTestnet();
-      await mintWith(game, player, seedParams({ cultivarName: "ก".repeat(42) })); // 126 bytes
-      await topUpGrove(game, player, 2);
-      await expect(
-        game.connect(player).mintHeritageSeed(seedParams({ cultivarName: "ก".repeat(43) })) // 129 bytes
-      ).to.be.revertedWith("name too long");
-    });
-
-    it("burnToBreed rejects an over-long name before burning the parents", async function () {
-      const { player, nft, game } = await deployTestnet();
-      const a = await mintSeed(game, nft, player);
-      const b = await mintSeed(game, nft, player);
-      await expect(game.connect(player).burnToBreed(a, b, "x".repeat(129))).to.be.revertedWith("name too long");
-      expect(await nft.exists(a)).to.equal(true);
-      expect(await nft.exists(b)).to.equal(true);
-      await game.connect(player).burnToBreed(a, b, "x".repeat(128));
-    });
-  });
-
   describe("no stranded KUB in the USDT shop", function () {
     it("items 1 and 2 reject any KUB and take no USDT", async function () {
       const { player, usdt, treasury, game } = await deployTestnet();
@@ -122,6 +57,19 @@ describe("Hardening", function () {
       expect(await usdt.balanceOf(treasury.address)).to.equal(0);
       expect(await ethers.provider.getBalance(await game.getAddress())).to.equal(0);
       await game.connect(player).buyUsdtBooster(1); // still purchasable with zero value
+    });
+  });
+
+  describe("breed and harvest need the entropy fee and a real owner", function () {
+    it("a testnet breed or harvest is free of fee, and refunds any KUB sent with it", async function () {
+      const c = await deployTestnet();
+      await c.game.connect(c.player).mintBaseSeed(1);
+      await c.game.connect(c.player).mintBaseSeed(5);
+      const before = await ethers.provider.getBalance(c.player.address);
+      const tx = await c.game.connect(c.player).breed(1, 2, { value: ethers.parseEther("1") });
+      const rc = await tx.wait();
+      expect(before - (await ethers.provider.getBalance(c.player.address))).to.equal(rc.gasUsed * tx.gasPrice);
+      expect(await ethers.provider.getBalance(await c.game.getAddress())).to.equal(0);
     });
   });
 

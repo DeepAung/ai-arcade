@@ -5,42 +5,21 @@ const GWEI = 10n ** 9n;
 // Durian config used by every mainnet-path test (fee floor makes fees independent of hardhat's gas price)
 const DURIAN = { bountyGas: 120_000, protocolBps: 10_000, minGasPrice: 20n * GWEI };
 
-function seedParams(o = {}) {
-  return {
-    speciesCode: 13,
-    tier: 2,
-    v: 4,
-    b: 4,
-    l: 4,
-    leafColor: 1,
-    fruitColor: 2,
-    trait1: 11,
-    trait2: 0,
-    generation: 1,
-    cultivarName: "Test Cultivar",
-    ...o,
-  };
-}
-
 // Full PixelGroveNFT.SeedData (for calling NFT functions directly)
 function fullSeed(o = {}) {
   return {
-    speciesCode: 1,
-    tier: 0,
-    v: 1,
-    b: 1,
-    l: 1,
-    leafColor: 0,
-    fruitColor: 0,
+    line: 1,
+    v: 5,
+    b: 5,
+    l: 5,
     trait1: 0,
     trait2: 0,
-    generation: 0,
+    harvestsUsed: 0,
     parentA: 0,
     parentB: 0,
-    harvestsUsed: 0,
-    bestWeightCg: 0,
+    cloneOf: 0,
+    rollId: 0,
     breeder: ethers.ZeroAddress,
-    cultivarName: "x",
     solanaPassport: "",
     ...o,
   };
@@ -74,16 +53,12 @@ async function deployCore(gameName, makeGameArgs) {
   return { ...base, ...args.extra, game };
 }
 
+async function coreArgs(c) {
+  return [await c.token.getAddress(), await c.nft.getAddress(), await c.usdt.getAddress(), c.treasury.address];
+}
+
 function deployTestnet() {
-  return deployCore("PixelGroveGameTestnet", async (c) => ({
-    gameArgs: [
-      await c.token.getAddress(),
-      await c.nft.getAddress(),
-      await c.usdt.getAddress(),
-      c.treasury.address,
-    ],
-    extra: {},
-  }));
+  return deployCore("PixelGroveGameTestnet", async (c) => ({ gameArgs: await coreArgs(c), extra: {} }));
 }
 
 function deployMainnet() {
@@ -94,17 +69,13 @@ function deployMainnet() {
       DURIAN.protocolBps,
       DURIAN.minGasPrice,
     ]);
-    return {
-      gameArgs: [
-        await entropy.getAddress(),
-        await c.token.getAddress(),
-        await c.nft.getAddress(),
-        await c.usdt.getAddress(),
-        c.treasury.address,
-      ],
-      extra: { entropy },
-    };
+    return { gameArgs: [await entropy.getAddress(), ...(await coreArgs(c))], extra: { entropy } };
   });
+}
+
+// Test-only game whose rolls are settled with a chosen rng (settleWith), for tests that need a given draw.
+function deployRigged() {
+  return deployCore("PixelGroveGameRigged", async (c) => ({ gameArgs: await coreArgs(c), extra: {} }));
 }
 
 // Fund `signer` with USDT and approve exactly `amount` to the game (mock USDT forbids non-zero -> non-zero)
@@ -113,23 +84,49 @@ async function fundAndApprove(usdt, game, signer, amount) {
   await usdt.connect(signer).approve(await game.getAddress(), amount);
 }
 
-// Claim just enough GROVE to cover the mint fee for `tier` (mints now require the fee; claims are rate-limited)
-async function topUpGrove(game, signer, tier) {
-  const token = await ethers.getContractAt("GroveToken", await game.groveToken());
-  const fee = await game.mintFeeForTier(tier);
-  const bal = await token.balanceOf(signer.address);
-  if (bal < fee) await game.connect(signer).claimHarvestCoins(fee - bal);
-}
-
-// Tops up GROVE, then mints. Returns the mint tx promise so callers can chain `expect(...)`.
-async function mintWith(game, signer, params) {
-  await topUpGrove(game, signer, params.tier);
-  return game.connect(signer).mintHeritageSeed(params);
-}
-
-async function mintSeed(game, nft, signer, o = {}) {
-  await mintWith(game, signer, seedParams(o));
+// Mints a starting seed of base line `lineId` (1 Apple .. 8 Moon Lychee). Returns the token id.
+async function mintSeed(game, nft, signer, lineId = 1) {
+  await game.connect(signer).mintBaseSeed(lineId);
   return nft.nextId();
+}
+
+// ---- Chosen reveals (rigged game) ----
+
+// EntropyLib.pick: keccak256(abi.encode("DurianEntropy.pick", r, salt)) % max
+const PICK_TAG = ethers.encodeBytes32String("DurianEntropy.pick");
+const SALT = {
+  LINE: 1n << 24n,
+  LINE_FALLBACK: (1n << 24n) | (1n << 16n),
+  SEED_RETURN: 15n << 24n,
+  POD_LINE: 255n << 24n,
+};
+function pick(r, salt, max) {
+  const h = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32", "uint256", "uint256"], [PICK_TAG, r, salt]));
+  return BigInt(h) % max;
+}
+
+// First reveal (counting from `from`) that satisfies `pred(draw, reveal)` for the LINE draw.
+function findLineRng(pred, from = 1n) {
+  for (let r = from; ; r++) if (pred(pick(r, SALT.LINE, 1000n), r)) return r;
+}
+
+// First reveal whose SEED_RETURN draw (max 100) satisfies `pred`.
+function findReturnRng(pred, from = 1n) {
+  for (let r = from; ; r++) if (pred(pick(r, SALT.SEED_RETURN, 100n), r)) return r;
+}
+
+async function breedWith(c, a, b, rng, signer = c.player) {
+  await c.game.connect(signer).breed(a, b);
+  const rollId = await c.game.lastReqId();
+  await c.game.settleWith(rollId, rng);
+  return { rollId, child: await c.game.rollResultTokenId(rollId) };
+}
+
+async function harvestWith(c, seedId, rng, signer = c.player) {
+  await c.game.connect(signer).harvest(seedId);
+  const rollId = await c.game.lastReqId();
+  await c.game.settleWith(rollId, rng);
+  return rollId;
 }
 
 // Move past the per-address daily claim window
@@ -139,6 +136,6 @@ async function nextDay() {
 }
 
 module.exports = {
-  GWEI, DURIAN, seedParams, fullSeed, mine, lcg, nextDay,
-  deployTestnet, deployMainnet, fundAndApprove, mintSeed, mintWith, topUpGrove,
+  GWEI, DURIAN, SALT, fullSeed, mine, lcg, nextDay, pick, findLineRng, findReturnRng,
+  deployTestnet, deployMainnet, deployRigged, fundAndApprove, mintSeed, breedWith, harvestWith,
 };

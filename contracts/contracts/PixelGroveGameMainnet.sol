@@ -6,7 +6,8 @@ import {PixelGroveGameBase} from "./PixelGroveGameBase.sol";
 
 /// @title PixelGroveGameMainnet — KUB Mainnet game powered by Durian Entropy V2.1 & real Bridged USDT
 contract PixelGroveGameMainnet is EntropyConsumerV21, PixelGroveGameBase {
-    uint32 public constant CB_GAS = 300_000; // Covers _onRandomnessResolved + PixelGroveNFT.mintSeed
+    /// @dev Worst-case callback (a breed that discovers a line, then mints the child) measured at about 375k in tests.
+    uint32 public constant CB_GAS = 500_000;
 
     constructor(
         address entropy_,

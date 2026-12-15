@@ -3,26 +3,26 @@ pragma solidity 0.8.24;
 
 import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 
-/// @title PixelGroveNFT — On-chain Heritage Seed NFTs with genome, 3-harvest lifecycle & Solana Passport link
+/// @dev A plant gives at most 3 harvest cycles (the spec's maximum, Evergreen).
+uint8 constant MAX_CYCLES = 3;
+
+/// @title PixelGroveNFT — Seed NFTs (a seed is also the plant grown from it) with a Solana Passport link
 /// @dev Compiled with evmVersion: "istanbul" and @openzeppelin/contracts@5.0.2. Uses _mint (not _safeMint) for KUB Wallet smart accounts.
+///      Looks belong to the line (the game's registry); a seed carries its line, numeric genes and traits.
 contract PixelGroveNFT is ERC721 {
     struct SeedData {
-        uint16 speciesCode;   // 0..29 = KUB species, 30 = Solana Sunberry
-        uint8 tier;           // 0=Common .. 5=Mythic
+        uint16 line;          // id in the game's line registry (the line holds the locked allele pairs)
         uint8 v;              // Vigor 0..10
         uint8 b;              // Bounty 0..10
         uint8 l;              // Luster 0..10
-        uint8 leafColor;      // 0..5
-        uint8 fruitColor;     // 0..5
-        uint8 trait1;         // 0=none, 1..20=trait id
-        uint8 trait2;         // 0=none, 1..20=trait id
-        uint16 generation;
-        uint32 parentA;       // 0 if spliced off-chain, or tokenId if Burn-to-Breed
+        uint8 trait1;         // trait ids 1..22, 0 = none
+        uint8 trait2;
+        uint8 harvestsUsed;   // cycles used (bred plants only; starting seeds are never used up)
+        uint32 parentA;       // token ids in breed call order, 0 for starting seeds
         uint32 parentB;
-        uint8 harvestsUsed;   // 0..3 (3 = Dried Heritage collectible)
-        uint16 bestWeightCg;  // centigrams, e.g. 142 = 1.42 kg
+        uint32 cloneOf;       // seed returned at harvest: the plant it copies, else 0
+        uint64 rollId;        // the randomness roll that made this seed (its rng is stored in the game)
         address breeder;
-        string cultivarName;
         string solanaPassport; // Solana tx signature linking KUB NFT <-> Solana
     }
 
@@ -34,11 +34,11 @@ contract PixelGroveNFT is ERC721 {
     mapping(uint256 => SeedData) private _seeds;
     mapping(address => uint256[]) private _ownedList;
 
-    event SeedMinted(uint256 indexed tokenId, address indexed breeder, uint16 speciesCode, uint8 tier, string cultivarName);
-    event SeedHarvestRecorded(uint256 indexed tokenId, uint8 harvestsUsed, uint16 bestWeightCg);
+    event SeedMinted(uint256 indexed tokenId, address indexed breeder, uint16 line);
+    event SeedHarvestRecorded(uint256 indexed tokenId, uint8 harvestsUsed);
     event SolanaPassportLinked(uint256 indexed tokenId, string solanaTx);
 
-    constructor(string memory baseURI_) ERC721("Pixel Grove Heritage Seeds", "PGSEED") {
+    constructor(string memory baseURI_) ERC721("Pixel Grove Seeds", "PGSEED") {
         _deployer = msg.sender;
         _base = baseURI_;
     }
@@ -63,21 +63,20 @@ contract PixelGroveNFT is ERC721 {
         _seeds[id] = data;
         _ownedList[to].push(id);
         _mint(to, id); // _mint (not _safeMint) avoids revert on KUB Wallet smart accounts
-        emit SeedMinted(id, to, data.speciesCode, data.tier, data.cultivarName);
+        emit SeedMinted(id, to, data.line);
     }
 
     function burnSeed(uint256 tokenId) external onlyGame {
         _burn(tokenId);
     }
 
-    function recordHarvest(uint256 tokenId, uint16 weightCg) external onlyGame returns (uint8 harvestsUsed) {
+    /// @notice One harvest cycle used. The data of a burned seed stays readable for its lineage.
+    function recordHarvest(uint256 tokenId, uint8 maxCycles) external onlyGame returns (uint8 harvestsUsed) {
+        require(maxCycles >= 1 && maxCycles <= MAX_CYCLES, "bad cycles");
         SeedData storage s = _seeds[tokenId];
-        require(s.harvestsUsed < 3, "dried heritage");
+        require(s.harvestsUsed < maxCycles, "plant exhausted");
         s.harvestsUsed += 1;
-        if (weightCg > s.bestWeightCg) {
-            s.bestWeightCg = weightCg;
-        }
-        emit SeedHarvestRecorded(tokenId, s.harvestsUsed, s.bestWeightCg);
+        emit SeedHarvestRecorded(tokenId, s.harvestsUsed);
         return s.harvestsUsed;
     }
 
