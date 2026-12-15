@@ -19,6 +19,17 @@ describe("Agreement with web/src/game/spec", function () {
     expect(wrong).to.deep.equal([]);
   });
 
+  it("fruitWeightG matches the golden weight vectors from Game Logic Engineer (99 weights, incl. a W0 = 1 line)", async function () {
+    const { game } = await deployRigged();
+    const gle = require("./fixtures/weight-vectors-gle.json");
+    const wrong = [];
+    for (const v of gle.weights) {
+      const got = await game.fruitWeightG.staticCall(v.rng, v.w0g, v.b, v.fruit);
+      if (got !== BigInt(v.weightG)) wrong.push(`line ${v.line} W0 ${v.w0g} B ${v.b} fruit ${v.fruit}: chain ${got}, golden ${v.weightG}`);
+    }
+    expect(wrong).to.deep.equal([]);
+  });
+
   it(`breed rolls settle like breed(): line, V/B/L, traits and new lines over ${vectors.breeds.cases.length} breeds`, async function () {
     const c = await deployRigged();
     // Two starting seeds per base line, like the generator: round 1 = lines 1..8, round 2 = lines 1..8 again.
