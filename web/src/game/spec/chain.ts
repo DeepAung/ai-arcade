@@ -147,6 +147,8 @@ export function seedFromChain(s: ChainSeed, registry: Registry, tokenId?: ChainN
     parents: line.parents,
     genes: { V: num(s.v), B: num(s.b), L: num(s.l) },
     traits,
+    // Only mintBaseSeed leaves both parents 0; a bred seed (or a returned copy of one) carries its parents.
+    starter: num(s.parentA) === 0 && num(s.parentB) === 0,
     chain: {
       rollId: BigInt(s.rollId),
       harvestsUsed: num(s.harvestsUsed),

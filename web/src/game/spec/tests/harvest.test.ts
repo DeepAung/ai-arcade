@@ -181,26 +181,34 @@ test("harvest cycles: none 1, Perennial 2, Evergreen 3, both 3", () => {
   assert.equal(harvest(plant(0, 0, ["perennial"]), rev(1), {}, REG).cycles, 2);
 });
 
-test("seed return: starting (base) seeds never return a seed (they are not used up); bred plants 10% per harvest", () => {
+test("seed return: starting seeds never return one; every bred plant 10% per harvest, also on a base line", () => {
   for (let i = 0; i < 200; i++) assert.equal(harvest(plant(0), rev(`sb${i}`), {}, REG).seedReturned, false);
   const bred = withBredLine("(apple+fig)");
-  const z: Seed = { ...plant(0), line: "(apple+fig)", depth: 1 };
+  const z: Seed = { ...plant(0), line: "(apple+fig)", depth: 1, starter: false };
   const n = 4000;
   let back = 0;
   for (let i = 0; i < n; i++) if (harvest(z, rev(`sr${i}`), {}, bred).seedReturned) back++;
   near(back / n, 0.1, 0.02, "bred return");
+  // A bred child that fell back to a base line is an ordinary bred plant.
+  const fallback: Seed = { ...plant(0), starter: false };
+  back = 0;
+  for (let i = 0; i < n; i++) if (harvest(fallback, rev(`sr${i}`), {}, REG).seedReturned) back++;
+  near(back / n, 0.1, 0.02, "base-line bred plant");
+  const hit = Array.from({ length: 100 }, (_, i) => i).find((i) => harvest(fallback, rev(`sr${i}`), {}, REG).seedReturned)!;
+  assert.equal(harvest(plant(0), rev(`sr${hit}`), {}, REG).seedReturned, false, "same reveal, starting seed: no seed");
 });
 
-test("harvests left: base unlimited; bred = cycles - harvestsUsed from the chain", () => {
-  const bred = withBredLine("(apple+fig)");
-  const bl = bred.lines["(apple+fig)"];
-  assert.equal(harvestsLeft(plant(0), line("apple")), Infinity);
-  assert.equal(harvestsLeft(plant(0), line("apple"), { ...DEFAULT_PARAMS, baseSeedsReusable: false }), 1);
-  const z: Seed = { ...plant(0, 0, ["evergreen"]), line: "(apple+fig)", depth: 1 };
-  assert.equal(harvestsLeft(z, bl), 3);
-  const chain = { rollId: 1n, harvestsUsed: 2, parentA: 0, parentB: 0, cloneOf: 0 };
-  assert.equal(harvestsLeft({ ...z, chain }, bl), 1);
-  assert.equal(harvestsLeft({ ...z, chain: { ...chain, harvestsUsed: 5 } }, bl), 0);
+test("harvests left: starting seeds unlimited; every bred plant = cycles - harvestsUsed from the chain, also on a base line", () => {
+  assert.equal(harvestsLeft(plant(0)), Infinity);
+  assert.equal(harvestsLeft(plant(0), { ...DEFAULT_PARAMS, baseSeedsReusable: false }), 1);
+  const fallback: Seed = { ...plant(0), starter: false };
+  assert.equal(harvestsLeft(fallback), 1);
+  const z: Seed = { ...plant(0, 0, ["evergreen"]), starter: false };
+  assert.equal(harvestsLeft(z), 3);
+  const chain = { rollId: 1n, harvestsUsed: 2, parentA: 3, parentB: 4, cloneOf: 0 };
+  assert.equal(harvestsLeft({ ...z, chain }), 1);
+  assert.equal(harvestsLeft({ ...fallback, chain }), 0);
+  assert.equal(harvestsLeft({ ...z, chain: { ...chain, harvestsUsed: 5 } }), 0);
 });
 
 test("fruits name their line; trait order does not change the harvest", () => {

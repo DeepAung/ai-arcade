@@ -2,10 +2,11 @@
 // Mutations roll per fruit AT HARVEST from the weather active then; Rainbow comes from rainbow events seen while
 // growing. Today's slice leaves out: affixes, buffs, the harvest sweet-spot window. Sell rules live in economy.ts.
 
+import { isSeedConsumed } from "./breeding.ts";
 import { DEFAULT_PARAMS, type Params } from "./config.ts";
 import { MUTATIONS, QUALITIES, TIERS, TRAIT_MAP } from "./data.ts";
 import { D, FP, floorDiv, logNormalFp, pickN, roundDiv, salt } from "./rng.ts";
-import type { Fruit, HarvestResult, HarvestWeather, LineDef, MutationId, Registry, Seed } from "./types.ts";
+import type { Fruit, HarvestResult, HarvestWeather, MutationId, Registry, Seed } from "./types.ts";
 
 /** Harvest cycles: none = 1, Perennial = 2, Evergreen = 3 (the highest wins, so both = 3). */
 export function harvestCycles(traits: readonly string[]): number {
@@ -18,11 +19,11 @@ export function fruitCount(B: number, params: Params = DEFAULT_PARAMS): number {
 }
 
 /**
- * Harvests left for a plant: base plants with reusable base seeds are unlimited (Infinity, like the chain);
- * bred plants have cycles - harvestsUsed (harvestsUsed from the chain, 0 if unknown).
+ * Harvests left for a plant: starting seeds are never used up (Infinity, like the chain); every bred plant has
+ * cycles - harvestsUsed (harvestsUsed from the chain, 0 if unknown), also on a base line.
  */
-export function harvestsLeft(plant: Seed, line: LineDef, params: Params = DEFAULT_PARAMS): number {
-  if (line.isBase && params.baseSeedsReusable) return Infinity;
+export function harvestsLeft(plant: Seed, params: Params = DEFAULT_PARAMS): number {
+  if (!isSeedConsumed(plant, params)) return Infinity;
   return Math.max(0, harvestCycles(plant.traits) - (plant.chain?.harvestsUsed ?? 0));
 }
 
@@ -135,7 +136,7 @@ export function harvest(
       price: fruitPrice(tier, quality, mut, weightG, line.w0g, params),
     });
   }
-  // Mirrors the chain: only bred lines (depth > 0) return a seed, one draw per cycle.
-  const seedReturned = !line.isBase && pickN(r, salt(D.SEED_RETURN, 0), 100) < params.bredSeedReturnPct;
+  // Mirrors the chain: only a plant that can be used up (not a starting seed) returns a seed, one draw per cycle.
+  const seedReturned = isSeedConsumed(plant, params) && pickN(r, salt(D.SEED_RETURN, 0), 100) < params.bredSeedReturnPct;
   return { fruits, seedReturned, cycles: harvestCycles(plant.traits) };
 }

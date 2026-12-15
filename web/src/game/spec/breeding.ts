@@ -9,6 +9,7 @@
 // - Looks belong to the LINE, drawn once (Mendel from the parent LINES + 1% per allele mutation) when the line is
 //   created, then locked. A registered line is never overwritten; later breeders get the stored line.
 // - Child = line + numeric genes V/B/L + up to 2 traits.
+// - Only a starting seed (mintBaseSeed; `starter`) is never used up. Every bred seed is, whatever its line.
 // - Parent A/B is the call order of breed(seedA, seedB), exactly like the contract's draws. The recipe (line pair)
 //   is order free: sorted line ids.
 
@@ -62,12 +63,16 @@ export function makeSeed(line: LineDef): Seed {
     parents: line.parents,
     genes: { ...line.mu },
     traits: line.signatureTraits.length > 0 ? [line.signatureTraits[0]] : [],
+    starter: true,
   };
 }
 
-/** Rev 2: a starting seed is not used up by planting or breeding (config flag); a bred seed is. */
-export function isSeedConsumed(line: LineDef, params: Params = DEFAULT_PARAMS): boolean {
-  return !(line.isBase && params.baseSeedsReusable);
+/**
+ * Rev 2: only a starting seed is not used up, by planting or breeding (config flag). Every bred seed is used up,
+ * also a fallback child that landed on a base line: it is a property of the seed, never of its line.
+ */
+export function isSeedConsumed(seed: Seed, params: Params = DEFAULT_PARAMS): boolean {
+  return !(seed.starter && params.baseSeedsReusable);
 }
 
 /** What one locus shows for an allele pair: D > I > R; on a tie two-tone for colours, else the higher table entry. */
@@ -277,6 +282,7 @@ export function breed(
     parents: line.parents,
     genes: rollGenes(parentA, parentB, line, r, params),
     traits: rollTraits(parentA, parentB, line, r, params),
+    starter: false,
   };
   return { child, outcome, newLine };
 }
