@@ -11,7 +11,7 @@
 //   chain.breed(a, b)               breed + wait for BreedResolved   -> { rng, tokenId, lineKey, known, ... }
 //   chain.harvest(seedId)           harvest + wait for HarvestResolved -> { rng, seedReturned, ... }
 //   chain.nameLine(lineId, name)    discoverer names a new line (chain.unnamedLines lists mine)
-//   chain.claimRecord(rollId, fruit, weightG), chain.buyUsdtBooster(1|2|3), chain.usdtFaucet()
+//   chain.claimRecord(rollId, fruit), chain.buyUsdtBooster(1|2|3), chain.usdtFaucet()
 //   chain.rolls                     a RollSource for the game rules: breed/harvest return { rng, verdict },
 //                                   plant returns rngOf(seed.chain.rollId) for growSeconds
 //   chain.txs                       tx log with phase, message and KubScan links (explorerTxUrl)
@@ -104,7 +104,7 @@ export interface GroveChain {
   breed(seedA: number, seedB: number): Promise<BreedRoll & { hash: string }>;
   harvest(seedId: number): Promise<HarvestRoll & { hash: string }>;
   nameLine(lineId: number, name: string): Promise<{ hash: string }>;
-  claimRecord(rollId: bigint, fruit: number, weightG: number): Promise<{ hash: string; broken: boolean }>;
+  claimRecord(rollId: bigint, fruit: number): Promise<{ hash: string; broken: boolean }>;
   buyUsdtBooster(item: BoosterId): Promise<{ hash: string; pod?: PodRoll }>;
   usdtFaucet(): Promise<{ hash: string }>;
   readRng(rollId: bigint): Promise<bigint>;
@@ -214,7 +214,7 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
   const harvest = useCallback((seedId: number) => run(`Harvest #${seedId}`, (p, on) => txHarvest(p, seedId, on)), [run]);
   const nameLine = useCallback((lineId: number, name: string) => run(`Name line ${lineId} "${name}"`, (p, on) => txNameLine(p, lineId, name, on)), [run]);
   const claimRecord = useCallback(
-    (rollId: bigint, fruit: number, weightG: number) => run(`Claim record (${weightG} g)`, (p, on) => txClaimRecord(p, rollId, fruit, weightG, on)),
+    (rollId: bigint, fruit: number) => run("Claim record", (p, on) => txClaimRecord(p, rollId, fruit, on)),
     [run],
   );
   const buyUsdtBooster = useCallback((item: BoosterId) => run(`USDT booster ${item}`, (p, on) => txBuyUsdtBooster(p, item, on)), [run]);

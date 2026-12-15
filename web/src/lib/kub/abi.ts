@@ -5,13 +5,10 @@
 // one-line edit there; nothing else in the app hard-codes their arguments.
 
 /**
- * World record claim. The live testnet game (0xcdEE…aca2) still has claimRecord(rollId, fruit, weightG).
- * main's contract source (PR #6 fix) is claimRecord(rollId, fruit): the chain recomputes the weight with
- * fruitWeightG. After that redeploy, swap in this line (one-line edit; claimRecordArgs() passes only as many
- * arguments as the fragment declares). Set to null to disable records.
- *   "function claimRecord(uint256 rollId, uint8 fruit)"
+ * World record claim: claimRecord(rollId, fruit). The chain recomputes the weight with fruitWeightG;
+ * the UI only displays the locally estimated weight. Set to null to disable records.
  */
-export const CLAIM_RECORD: string | null = "function claimRecord(uint256 rollId, uint8 fruit, uint32 weightG)";
+export const CLAIM_RECORD: string | null = "function claimRecord(uint256 rollId, uint8 fruit)";
 
 export const GAME_ABI = [
   // Seeds and rolls
@@ -51,13 +48,6 @@ export const GAME_ABI = [
   "event HarvestCoinsClaimed(address indexed player, uint256 amount)",
   "event SolanaSunberryClaimed(address indexed player, uint256 tokenId, string solanaTxSig)",
 ] as const;
-
-/** Arguments for CLAIM_RECORD, trimmed to the arity of the fragment above. */
-export function claimRecordArgs(rollId: bigint, fruit: number, weightG: number): unknown[] {
-  if (!CLAIM_RECORD) throw new Error("World records are disabled in this build");
-  const arity = (CLAIM_RECORD.slice(CLAIM_RECORD.indexOf("(") + 1, CLAIM_RECORD.indexOf(")")).match(/,/g)?.length ?? 0) + 1;
-  return [rollId, fruit, weightG].slice(0, arity);
-}
 
 export const NFT_ABI = [
   "function balanceOf(address) view returns (uint256)",

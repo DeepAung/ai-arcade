@@ -935,7 +935,7 @@ export function GroveChainPanel({
                         disabled={busy}
                         onClick={() =>
                           act(
-                            () => chain.claimRecord(lastHarvest.rollId, i, f.weightG),
+                            () => chain.claimRecord(lastHarvest.rollId, i),
                             (r) => toast(r.broken ? "World record!" : "Record claimed", `${f.weightG} g`, "rare"),
                           )
                         }
