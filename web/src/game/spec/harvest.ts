@@ -73,8 +73,10 @@ export function fruitPrice(
   params: Params = DEFAULT_PARAMS,
 ): number {
   const mult = mutation < 0 ? 1 : MUTATIONS[mutation].multiplier;
-  const pricedW = Math.min(weightG, floorDiv(w0g * params.weightPriceCapPct, 100));
-  return roundDiv(params.tierBasePrices[tier] * QUALITIES[quality].priceTenths * mult * pricedW, 10 * w0g);
+  const base = params.tierBasePrices[tier] * QUALITIES[quality].priceTenths * mult;
+  // Exact cap: compare W*100 with W0*cap% so odd W0 values still cap at exactly x1.5.
+  if (weightG * 100 > w0g * params.weightPriceCapPct) return roundDiv(base * params.weightPriceCapPct, 10 * 100);
+  return roundDiv(base * weightG, 10 * w0g);
 }
 
 /**
