@@ -38,6 +38,7 @@ import type { GroveChain } from "@/lib/kub/useGroveChain";
 import { lineNameChoices } from "@/lib/lineNames";
 import { solscanTxUrl } from "@/lib/solana/pass";
 import { isShowpiece, rareCard } from "./RareFx";
+import { shortAddress } from "./ui";
 import { MarketPanel } from "./MarketPanel";
 import { SolanaPassPanel } from "./SolanaPassPanel";
 
@@ -570,17 +571,18 @@ export function GroveChainPanel({
   const [pick, setPick] = useState<number[]>([]);
   const [names, setNames] = useState<Record<string, string[]>>({});
   const [lastHarvest, setLastHarvest] = useState<LastHarvest | null>(null);
-  const [lastBreed, setLastBreed] = useState<{ tokenId: number; line: string; known: boolean; hash: string } | null>(null);
+  const [lastBreed, setLastBreed] = useState<{ tokenId: number; line: string; known: boolean; parents: string[]; hash: string } | null>(null);
   const toast: Toast = pushToast ?? (() => {});
   const busy = chain.busy;
   const lineName = (key: string) => chain.registry.lines[key]?.name ?? key;
 
   // Every action throws on failure; the error is already in chain.error and chain.txs.
-  const act = async <T,>(fn: () => Promise<T>, ok?: (r: T) => void) => {
+  const act = async <T,>(fn: () => Promise<T>, ok?: (r: T) => void, failed?: () => void) => {
     try {
       const r = await fn();
       ok?.(r);
     } catch (e) {
+      failed?.();
       toast("Chain action failed", e instanceof Error ? e.message : String(e), "warn");
     }
   };
@@ -605,14 +607,30 @@ export function GroveChainPanel({
 
   const doBreed = () => {
     const [a, b] = pick;
+    const parents = picked.map((s) => s.seed.line);
     return act(
       () => chain.breed(a, b),
       (r) => {
         setPick([]);
-        setLastBreed({ tokenId: r.tokenId, line: r.lineKey, known: r.known, hash: r.hash });
-        toast(`Bred seed #${r.tokenId}`, `${r.known ? "Known line" : "New roll"}: ${r.lineKey}`, "rare");
+        setLastBreed({ tokenId: r.tokenId, line: r.lineKey, known: r.known, parents, hash: r.hash });
+        toast(`Bred seed #${r.tokenId}`, "See what came out under Last rolls.", "rare");
       },
     );
+  };
+
+  /**
+   * What a breed came to. The contract settles one breed after the other: the first one of a pair creates the line
+   * and is its First Finder, every later one gets that same line, so two players never own or name it twice.
+   */
+  const breedNews = ({ line: key, known, parents }: { line: string; known: boolean; parents: string[] }): string => {
+    const line = chain.registry.lines[key];
+    if (!line) return "Reading the new line from KUB…";
+    const name = line.name === line.id ? "an unnamed line" : line.name;
+    if (parents.includes(key)) return parents[0] === parents[1] ? `${name}, like both parents` : `No new line: it took after ${name}`;
+    if (!known) return line.name === line.id ? "New line! You are the First Finder: name it below" : `New line! You are the First Finder of ${name}`;
+    if (!line.discoverer || line.discoverer.toLowerCase() === chain.address.toLowerCase()) return `${name}, your own line`;
+    const by = shortAddress(line.discoverer);
+    return line.name === line.id ? `Co-discoverer: ${by} settled this pair first and is still choosing the name` : `Co-discoverer of ${name}: ${by} settled this pair first`;
   };
 
   const recordFor = (lineKey: string) => chain.records.find((r) => r.lineKey === lineKey);
@@ -808,7 +826,7 @@ export function GroveChainPanel({
           {lastBreed && (
             <div className="tile flex items-center justify-between p-2 text-[11px]">
               <span>
-                Breed → seed #{lastBreed.tokenId} · {lineName(lastBreed.line)} {lastBreed.known ? "" : "(discovery roll)"}
+                Breed → seed #{lastBreed.tokenId} · <b>{breedNews(lastBreed)}</b>
               </span>
               <span className="flex items-center gap-1.5">
                 <CopyHash hash={lastBreed.hash} />
@@ -877,7 +895,8 @@ export function GroveChainPanel({
                     key={name}
                     type="button"
                     disabled={busy}
-                    onClick={() => act(() => chain.nameLine(l.chainId!, name), () => toast("Line named", name, "rare"))}
+                    // A name is unique on chain. When another finder took it a moment ago, offer 3 others.
+                    onClick={() => act(() => chain.nameLine(l.chainId!, name), () => toast("Line named", name, "rare"), () => setNames((n) => Object.fromEntries(Object.entries(n).filter(([id]) => id !== l.id))))}
                     className="btn btn-sm btn-soft"
                   >
                     {name}

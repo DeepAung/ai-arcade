@@ -1,23 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_PARAMS, BASE_LINES, makeSeed, type Seed } from "../index.ts";
+import { DEFAULT_PARAMS, BASE_LINES, makeSeed, pairLineId, type LineDef, type Seed } from "../index.ts";
 import {
   LOCAL_ROLLS,
   bestUntil,
-  breedSeeds,
+  awaitsName,
+  canKeepSeed,
   buyBuff,
   buyStarter,
   clearPot,
   createGrove,
+  crossInPot,
   fastGrow,
   harvestPot,
+  keepSeed,
   lineName,
   loadGrove,
   nameLine,
+  openPot,
+  openRegistry,
   plantSeed,
   random256,
   sellToMerchant,
   setWeather,
+  syncNames,
   suggestLineNames,
   takeTrophy,
   unlockPot,
@@ -29,6 +35,16 @@ import { line, rev } from "./helpers.ts";
 const NOW = 1_000_000;
 const plant = (g: GroveState, seedId: number, potId = 0, speed = 1) => plantSeed(g, seedId, potId, rev(`p${seedId}${potId}`), speed, NOW);
 const ripe = (g: GroveState, potId = 0) => fastGrow(g, potId, NOW);
+const cross = (g: GroveState, ids: [number, number], rng: bigint, potId = 0, shared?: LineDef) => crossInPot(g, ids, potId, { rng }, 1, NOW, [], shared);
+/** Crosses two starters with one roll after the other until a new line comes out (or, with `made` false, until none does). */
+function roll(g: GroveState, ids: [number, number], made = true, potId = 0): GroveState {
+  for (let i = 0; i < 200; i++) {
+    const next = cross(g, ids, rev(`b${i}`), potId);
+    if (!g.registry.lines[next.pots[potId].plant!.seed.line] === made) return next;
+  }
+  throw new Error("no such roll within 200");
+}
+const OTHER = "0x9990000000000000000000000000000000000009";
 
 test("a new grove: 4 starting seeds, 4 free pots, 450 coins; nothing is lost in a save/load round trip", () => {
   const g = createGrove(NOW);
@@ -61,42 +77,123 @@ test("planting: a starting seed stays in the bag and is never used up; a bred se
   assert.notEqual(await LOCAL_ROLLS.plant(bred), random256());
 });
 
-test("breeding: the child goes to the bag, starting parents stay, a bred parent is used up; a discovery adds a line", () => {
-  let g = createGrove(NOW);
-  const same = breedSeeds(g, 1, 1, { rng: rev("same") });
-  assert.equal(same.result.outcome, "same");
-  assert.equal(same.state.seeds.length, 5, "apple x apple: both parents stay, one child arrives");
-  assert.equal(same.newLineId, null);
-  assert.equal(same.state.totalBreeds, 1);
+test("crossing in a pot: the child is the plant, starting parents stay, a bred parent is used up", () => {
+  const g = createGrove(NOW);
+  const same = cross(g, [1, 1], rev("same"));
+  assert.equal(same.pots[0].plant!.seed.line, "apple");
+  assert.equal(same.pots[0].plant!.cross!.sealed, false, "apple x apple has nothing to hide");
+  assert.deepEqual([same.seeds.length, same.totalBreeds], [4, 1]);
+  assert.equal(cross(same, [1, 2], rev("busy")), same, "an occupied pot is left alone");
+  assert.equal(crossInPot(g, [1, 2], 0, { rng: 1n }, 1, NOW, ["bloom_feed"]), g, "a buff you do not own crosses nothing");
 
-  // Apple x Fig until a line is discovered.
-  let done = breedSeeds(g, 1, 4, { rng: rev("b0") });
-  for (let i = 1; !done.newLineId && i < 200; i++) done = breedSeeds(g, 1, 4, { rng: rev(`b${i}`) });
-  assert.ok(done.newLineId, "a new pair discovers a line within 200 tries");
-  const id = done.newLineId!;
-  assert.ok(done.state.registry.lines[id], "the line is registered");
-  assert.equal(lineName(done.state.registry, id), id, "unnamed lines show their id");
-  const named = nameLine(done.state, id, "Dusk Pear");
+  const bred: GroveState = { ...g, seeds: [...g.seeds, { id: 99, seed: { ...makeSeed(line("apple")), starter: false } }] };
+  assert.deepEqual(cross(bred, [99, 2], rev("b")).seeds.map((x) => x.id), [1, 2, 3, 4]);
+  assert.throws(() => cross(bred, [99, 99], rev(1)), "one bred seed cannot be both parents");
+});
+
+test("a sealed plant tells nothing: its line is hidden, the countdown is the longest one, it cannot be harvested", () => {
+  const g = roll(createGrove(NOW), [1, 4]);
+  const plant = g.pots[0].plant!;
+  const id = plant.seed.line;
+  assert.equal(plant.cross!.sealed, true);
+  assert.equal(openRegistry(g.registry).lines[id], undefined, "not in the Codex, names or quests yet");
+  assert.equal(openRegistry(createGrove(NOW).registry).lines.apple.id, "apple");
+  for (const made of [true, false]) {
+    const p = roll(createGrove(NOW), [1, 4], made).pots[0].plant!;
+    assert.ok(p.cross!.sealed && p.readyAt <= p.cross!.latestAt, "ripe at the latest when the countdown ends");
+  }
+  assert.equal(harvestPot(ripe(g), 0, rev(1), 1, NOW), null, "open it first");
+  const sealed = ripe(g);
+  assert.equal(keepSeed(sealed, 0, NOW), sealed, "nor dug up");
+  assert.equal(openPot(g, 0, NOW), null, "not ripe");
+  assert.deepEqual(loadGrove(JSON.stringify(g)), g, "a reload keeps the secret");
+});
+
+test("opening a new line makes this player its First Finder, who names it; then the same pair always gives it", () => {
+  const g = ripe(roll(createGrove(NOW), [1, 4]));
+  const { state, lineId: id, outcome } = openPot(g, 0, NOW)!;
+  assert.deepEqual([outcome, id, state.registry.lines[id].finderConfirmed], ["new", "(apple+fig)", true]);
+  assert.equal(openPot(state, 0, NOW), null, "only once");
+  assert.ok(awaitsName(state.registry.lines[id]));
+  assert.equal(lineName(state.registry, id), id, "unnamed lines show their id");
+  assert.equal(nameLine(g, id, "Too Early"), g, "no name before the reveal");
+
+  const named = nameLine(state, id, "Dusk Pear");
   assert.equal(lineName(named.registry, id), "Dusk Pear");
-  assert.equal(lineName(nameLine(done.state, id, "Super Extra Long Name That Will Not Fit").registry, id), "Super Extra", "clipped to 14 characters at a word");
-  assert.equal(nameLine(done.state, id, "   "), done.state, "an empty name changes nothing");
-  assert.equal(lineName(nameLine(done.state, id, "Supercalifragilistic").registry, id), "Supercalifragi", "no word to cut at: a hard cut at 14");
-  const line9 = done.state.registry.lines[id];
-  const names = suggestLineNames(done.state.registry, line9, ["Apple", "Nike Tree", "Dusk Pear", "dusk pear"]);
+  assert.equal(lineName(nameLine(state, id, "Super Extra Long Name That Will Not Fit").registry, id), "Super Extra", "clipped to 14 characters at a word");
+  assert.equal(nameLine(state, id, "   "), state, "an empty name changes nothing");
+  assert.equal(lineName(nameLine(state, id, "Supercalifragilistic").registry, id), "Supercalifragi", "no word to cut at: a hard cut at 14");
+  const names = suggestLineNames(state.registry, state.registry.lines[id], ["Apple", "Nike Tree", "Dusk Pear", "dusk pear"]);
   assert.equal(names.length, 3);
   assert.equal(names[0], "Dusk Pear", "AI ideas first; taken names, brands and repeats are dropped");
   assert.ok(names.every((n) => n.length <= 14));
-  assert.equal(nameLine(done.state, id, "apple"), done.state, "a name another line has is refused");
-  assert.equal(nameLine(done.state, id, "Holy Shit"), done.state, "a blocked word is refused");
+  assert.equal(nameLine(state, id, "apple"), state, "a name another line has is refused");
+  assert.equal(nameLine(state, id, "Holy Shit"), state, "a blocked word is refused");
   assert.equal(nameLine(named, id, "Second Name"), named, "a name is permanent");
-  assert.equal(lineName(g.registry, id), id, "the old state is not changed");
 
-  // The bred child as a parent: used up by the breed.
-  const childId = done.childId;
-  const again = breedSeeds(done.state, childId, 2, { rng: rev("b-child") });
-  assert.equal(again.state.seeds.some((s) => s.id === childId), false);
-  assert.equal(again.state.seeds.some((s) => s.id === 2), true, "the pear starter stays");
-  assert.throws(() => breedSeeds(done.state, childId, childId, { rng: rev(1) }), "one bred seed cannot be both parents");
+  const again = cross(named, [4, 1], rev("again"), 1);
+  assert.deepEqual([again.pots[1].plant!.seed.line, again.pots[1].plant!.cross!.sealed], [id, false]);
+});
+
+test("a cross that makes no new line opens as a parent; a second pot with the same new line opens as known", () => {
+  const dud = openPot(ripe(roll(createGrove(NOW), [1, 4], false)), 0, NOW)!;
+  assert.equal(dud.outcome, "parent");
+  assert.ok(["apple", "fig"].includes(dud.lineId));
+
+  let g = ripe(cross(roll(createGrove(NOW), [1, 4]), [1, 4], rev("second"), 1), 1);
+  assert.equal(g.pots[1].plant!.cross!.sealed, true, "the first one is still a secret, so this one is too");
+  const second = openPot(g, 1, NOW)!;
+  assert.equal(second.outcome, "new", "whichever pot is opened first is the discovery");
+  g = ripe(second.state, 0);
+  assert.equal(openPot(g, 0, NOW)!.outcome, "known");
+});
+
+test("fruit or seed: a crossed plant can be dug up as one seed until its first harvest", () => {
+  const { state: g } = openPot(ripe(roll(createGrove(NOW), [1, 4])), 0, NOW)!;
+  const plant = g.pots[0].plant!;
+  assert.ok(canKeepSeed(plant));
+  const kept = keepSeed(g, 0, NOW);
+  assert.equal(kept.pots[0].plant, null);
+  assert.deepEqual([kept.seeds.length, kept.seeds.at(-1)!.seed, kept.fruits.length], [5, plant.seed, 0]);
+  assert.equal(cross(kept, [kept.seeds.at(-1)!.id, 2], rev("next")).seeds.length, 4, "and crossed again: gen 2");
+
+  const picked = harvestPot(g, 0, rev("h"), 1, NOW)!.state;
+  assert.ok(picked.fruits.length >= 1);
+  assert.equal(keepSeed(picked, 0, NOW), picked);
+  const evergreen = { ...g, pots: g.pots.map((p) => (p.id === 0 ? { ...p, plant: { ...plant, seed: { ...plant.seed, traits: ["evergreen"] } } } : p)) };
+  const round2 = ripe(harvestPot(evergreen, 0, rev("h"), 1, NOW)!.state);
+  assert.equal(canKeepSeed(round2.pots[0].plant!), false, "not both: after a harvest the seed is spent");
+  const planted = ripe(plantSeed(createGrove(NOW), 1, 0, 1n, 1, NOW));
+  assert.equal(keepSeed(planted, 0, NOW), planted, "a plant from a single seed is only for fruit");
+});
+
+test("two players, one new line: the one who is second on chain gets the same line, no name to pick, and a credit", () => {
+  const id = pairLineId("apple", "fig");
+  const mine = ripe(roll(createGrove(NOW), [1, 4]));
+  const theirs: LineDef = { ...mine.registry.lines[id], name: "Figgy", w0g: 777, discoverer: OTHER };
+
+  // Both crossed before either result was on chain; theirs settled first. I learn it at the reveal.
+  const late = openPot(mine, 0, NOW, theirs)!;
+  assert.equal(late.outcome, "taken");
+  assert.deepEqual([lineName(late.state.registry, id), late.state.registry.lines[id].w0g], ["Figgy", 777], "one line, one definition");
+  assert.equal(awaitsName(late.state.registry.lines[id]), false);
+  assert.equal(nameLine(late.state, id, "My Name"), late.state);
+  assert.ok(harvestPot(late.state, 0, rev(1), 1, NOW), "the plant is still mine");
+
+  // They found it before I crossed: the recipe is the server's, so every roll gives their line.
+  for (let i = 0; i < 20; i++) assert.equal(cross(createGrove(NOW), [1, 4], rev(i), 0, theirs).pots[0].plant!.seed.line, id);
+  assert.equal(openPot(ripe(cross(createGrove(NOW), [1, 4], rev(0), 0, theirs)), 0, NOW, theirs)!.outcome, "taken");
+
+  // They have not picked the name yet: mine fills in when they do, and nobody else is asked.
+  const waiting = openPot(mine, 0, NOW, { ...theirs, name: id })!.state;
+  assert.equal(lineName(waiting.registry, id), "Unnamed line");
+  assert.equal(nameLine(waiting, id, "My Name"), waiting);
+  assert.equal(syncNames(waiting, new Map([[id, { ...theirs, name: id }]])), waiting);
+  assert.equal(lineName(syncNames(waiting, new Map([[id, theirs]])).registry, id), "Figgy");
+
+  // A line I opened first in this browser stays mine here.
+  const opened = openPot(mine, 0, NOW)!.state;
+  assert.equal(syncNames(opened, new Map([[id, theirs]])), opened);
 });
 
 test("harvest: every plant gives 1 round (Evergreen 3) then the pot is empty; a starting seed stays in the bag to plant again", () => {
@@ -159,22 +256,16 @@ test("a harvest after the best window is late; right at its end it is not", () =
   assert.equal(harvestPot(g, 0, rev("late"), 1, bestUntil(p) + 1)!.late, true);
 });
 
-test("First Finder: the first harvest of a discovered line confirms it, once; base lines have none", () => {
-  let done = breedSeeds(createGrove(NOW), 1, 4, { rng: rev("b0") });
-  for (let i = 1; !done.newLineId; i++) done = breedSeeds(createGrove(NOW), 1, 4, { rng: rev(`b${i}`) });
-  const id = done.newLineId;
-  assert.equal(done.state.registry.lines[id].finderConfirmed, undefined, "only reserved at the breed");
-  const h = harvestPot(ripe(plant(done.state, done.childId)), 0, rev(1), 1, NOW)!;
-  assert.equal(h.confirmedLine, id);
-  assert.equal(h.state.registry.lines[id].finderConfirmed, true);
-  const base = harvestPot(ripe(plant(done.state, 1)), 0, rev(1), 1, NOW)!;
-  assert.equal(base.confirmedLine, null);
+test("a save from before crosses grew in pots: its lines were all seen, so they are found", () => {
+  const g = openPot(ripe(roll(createGrove(NOW), [1, 4])), 0, NOW)!.state;
+  const old = JSON.parse(JSON.stringify(keepSeed(g, 0, NOW)));
+  delete old.registry.lines["(apple+fig)"].finderConfirmed;
+  assert.equal(loadGrove(JSON.stringify(old))!.registry.lines["(apple+fig)"].finderConfirmed, true);
 });
 
 test("a v2 save keeps everything: fruit colours move to the new order, buffs and affixes start empty", () => {
-  let done = breedSeeds(createGrove(NOW), 2, 3, { rng: rev("b0") }); // Pear x Plum
-  for (let i = 1; !done.newLineId; i++) done = breedSeeds(createGrove(NOW), 2, 3, { rng: rev(`b${i}`) });
-  const now3 = plant(done.state, 1);
+  const opened = openPot(ripe(roll(createGrove(NOW), [2, 3])), 0, NOW)!.state; // Pear x Plum
+  const now3 = plant(keepSeed(opened, 0, NOW), 1);
   // The same grove as v2 wrote it: Teal was fruit colour 6, everything from Blue on one higher; parts were 0..15.
   const was = (i: number) => (i === 11 ? 6 : i >= 6 ? i + 1 : i);
   const v2 = JSON.parse(JSON.stringify(now3));

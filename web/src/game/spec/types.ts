@@ -106,7 +106,7 @@ export interface LineDef {
   discoverer?: string;
   /** Unix seconds. */
   discoveredAt?: number;
-  /** First Finder is reserved at the breed and confirmed by the finder's first harvest of the line. */
+  /** First Finder is reserved at the breed. Confirmed when the ripe cross is opened (browser) or first harvested (contract). */
   finderConfirmed?: boolean;
 }
 

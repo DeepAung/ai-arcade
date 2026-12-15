@@ -75,7 +75,7 @@ test("quests: only lines the player can grow, paid once, seed reward only from a
   assert.equal(done.seedLine, null, "no hybrid found yet, so no hybrid seed");
   assert.equal(demo.deliverQuest(done.state, o.id), null, "paid once");
   const apple = baseRegistry().lines.apple;
-  const hybrid = { ...apple, id: "(apple+fig)", isBase: false, depth: 1, parents: ["apple", "fig"] as const };
+  const hybrid = { ...apple, id: "(apple+fig)", isBase: false, depth: 1, parents: ["apple", "fig"] as const, finderConfirmed: true };
   const found = demo.deliverQuest({ ...ready, registry: { lines: { ...g.registry.lines, [hybrid.id]: hybrid } } }, o.id)!;
   assert.equal(found.seedLine, hybrid.id);
   assert.equal(found.state.seeds.at(-1)!.seed.starter, false);

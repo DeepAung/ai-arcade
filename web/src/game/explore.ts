@@ -4,7 +4,7 @@
 
 import { pairLineId, type LineDef, type Registry } from "./spec/index.ts";
 
-/** confirmed / reserved = this player is (or will be, after one harvest) the First Finder; other = someone else is. */
+/** confirmed / reserved = this player is (or will be, after one harvest on chain) the First Finder; other = someone else is. */
 export type Founder = "base" | "confirmed" | "reserved" | "other";
 
 export interface ExploreNode {
@@ -49,6 +49,23 @@ function recipeIds(registry: Registry): Map<string, string> {
 }
 
 const named = (line: LineDef | undefined): string | undefined => (line && line.name !== line.id ? line.name : undefined);
+
+/**
+ * Chain lines by recipe id, written the way the browser grove writes its lines. `discoverer` stays only when it is
+ * somebody else, so the grove can tell "another player has this line" from "this is mine".
+ */
+export function sharedLines(chain: Registry, wallet: string): Map<string, LineDef> {
+  const ids = recipeIds(chain);
+  const out = new Map<string, LineDef>();
+  for (const [id, key] of ids) {
+    const line = chain.lines[id];
+    if (line.isBase || !line.parents) continue;
+    const [a, b] = line.parents.map((p) => ids.get(p)!).sort();
+    const mine = wallet !== "" && line.discoverer?.toLowerCase() === wallet.toLowerCase();
+    out.set(key, { ...line, id: key, name: named(line) ?? key, parents: [a, b], discoverer: mine ? undefined : line.discoverer, finderConfirmed: undefined });
+  }
+  return out;
+}
 
 /**
  * @param local the browser grove's registry: every bred line in it is the player's own find

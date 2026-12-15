@@ -17,13 +17,13 @@ import {
   harvestCycles,
   harvestWindowSeconds,
   isSeedConsumed,
+  recipeLine,
   makeSeed,
   registerLine,
   seedPrice,
   sellOptions,
   signaturePartOf,
   growSeconds,
-  type BreedResult,
   type BreedVerdict,
   type BuffId,
   type Fruit,
@@ -65,6 +65,17 @@ export interface PlantPot {
   readyAt: number;
   /** Rainbow events seen while this cycle was growing (5% each at harvest). */
   rainbow: number;
+  /** Set while the plant was crossed in this pot and not harvested yet. */
+  cross?: Cross;
+}
+
+export interface Cross {
+  /** The two parent lines, in the order they were picked. */
+  parents: readonly [string, string];
+  /** The player has not seen what came out (openPot). A pair with a known result is never sealed. */
+  sealed: boolean;
+  /** The latest this plant can be ripe, whatever came out: the countdown of a sealed plant. */
+  latestAt: number;
 }
 
 export interface Pot {
@@ -173,6 +184,9 @@ export function loadGrove(raw: string | null): GroveState | null {
       ...parsed.fruits.map((f) => f.line),
     ];
     if (!lines.every((line) => parsed.registry.lines[line])) return null;
+    // Before crosses grew in pots a new line was seen at once and confirmed by a harvest: those are all found now.
+    const sealed = new Set(parsed.pots.filter((p) => p.plant?.cross?.sealed).map((p) => p.plant!.seed.line));
+    for (const l of Object.values(parsed.registry.lines)) if (!l.isBase && !sealed.has(l.id)) l.finderConfirmed = true;
     return { ...parsed, demo: { ...NEW_DEMO, ...parsed.demo } }; // saves from before the demo have none
   } catch {
     return null;
@@ -214,19 +228,26 @@ function newPlant(seed: Seed, growRoll: string, cycle: number, buffs: BuffId[], 
 /** End of the best harvest window: picked later, every fruit loses one quality step. The 180 min floor is real time, also in demo speed. */
 export const bestUntil = (plant: PlantPot): number => plant.readyAt + harvestWindowSeconds((plant.readyAt - plant.plantedAt) / 1000) * 1000;
 
+/** Takes one of each picked buff out of the bag; null when one is missing. */
+function spendBuffs(state: GroveState, buffs: readonly BuffId[]): { picked: BuffId[]; left: Record<BuffId, number> } | null {
+  const picked = [...new Set(buffs)];
+  if (picked.some((id) => state.buffs[id] < 1)) return null;
+  const left = { ...state.buffs };
+  for (const id of picked) left[id]--;
+  return { picked, left };
+}
+
 /** Plants a seed, with any buffs from the bag (one of each). A starting seed stays in the bag; a bred seed is used up. */
 export function plantSeed(state: GroveState, seedId: number, potId: number, growRoll: bigint, demoSpeed: number, now: number, buffs: readonly BuffId[] = []): GroveState {
   const owned = state.seeds.find((s) => s.id === seedId);
   const pot = state.pots.find((p) => p.id === potId);
-  const picked = [...new Set(buffs)];
-  if (!owned || !pot || !pot.unlocked || pot.plant || picked.some((id) => state.buffs[id] < 1)) return state;
-  const left = { ...state.buffs };
-  for (const id of picked) left[id]--;
+  const paid = spendBuffs(state, buffs);
+  if (!owned || !pot || !pot.unlocked || pot.plant || !paid) return state;
   return {
     ...state,
-    buffs: left,
+    buffs: paid.left,
     seeds: isSeedConsumed(owned.seed) ? state.seeds.filter((s) => s.id !== seedId) : state.seeds,
-    pots: replacePot(state, potId, newPlant(owned.seed, hex(growRoll), 0, picked, demoSpeed, now)),
+    pots: replacePot(state, potId, newPlant(owned.seed, hex(growRoll), 0, paid.picked, demoSpeed, now)),
   };
 }
 
@@ -245,33 +266,104 @@ export function fastGrow(state: GroveState, potId: number, now: number): GroveSt
   };
 }
 
-export interface BreedDone {
-  state: GroveState;
-  result: BreedResult;
-  childId: number;
-  /** Set when this breed created a line the grove did not know. */
-  newLineId: string | null;
-}
-
-/** Breeds two seeds from the bag. Bred parents are used up; starting parents stay. The child goes to the bag. */
-export function breedSeeds(state: GroveState, aId: number, bId: number, roll: { rng: bigint; verdict?: BreedVerdict }): BreedDone {
+/**
+ * Crosses two seeds from the bag in an empty pot: the child is the plant, it never passes through the bag. Bred
+ * parents are used up; starting parents stay. The draw happens now, so whoever crosses a pair first is its First
+ * Finder; the player sees the result when the plant is ripe (openPot). `shared` is the line another player already
+ * has for this pair on chain: a recipe belongs to the whole server, so the cross gives that line.
+ */
+export function crossInPot(
+  state: GroveState,
+  [aId, bId]: readonly [number, number],
+  potId: number,
+  roll: { rng: bigint; verdict?: BreedVerdict },
+  demoSpeed: number,
+  now: number,
+  buffs: readonly BuffId[] = [],
+  shared?: LineDef,
+): GroveState {
   const a = state.seeds.find((s) => s.id === aId)?.seed;
   const b = state.seeds.find((s) => s.id === bId)?.seed;
   if (!a || !b || (aId === bId && isSeedConsumed(a))) throw new Error("pick two seeds you own");
-  const result = breed(a, b, roll.rng, state.registry, DEFAULT_PARAMS, roll.verdict);
-  const childId = state.nextId;
+  const pot = state.pots.find((p) => p.id === potId);
+  const paid = spendBuffs(state, buffs);
+  if (!pot || !pot.unlocked || pot.plant || !paid) return state;
+
+  const taken = shared && a.line !== b.line && !recipeLine(state.registry, a.line, b.line) ? shared : undefined;
+  const known = taken ? registerLine(state.registry, taken) : state.registry;
+  const { child, newLine } = breed(a, b, roll.rng, known, DEFAULT_PARAMS, roll.verdict ?? (taken && { line: taken.id, known: true }));
+  const plant = newPlant(child, hex(roll.rng), 0, paid.picked, demoSpeed, now);
+  // A new line grows slower than its parents, so the real countdown would give the result away: show the longest one.
+  const slowest = { ...child, depth: Math.max(a.depth, b.depth) + 1, genes: { ...child.genes, V: 0 } };
+  const cross: Cross = {
+    parents: [a.line, b.line],
+    sealed: a.line !== b.line && !recipeLine(openRegistry(state.registry), a.line, b.line),
+    latestAt: now + growSeconds(slowest, roll.rng, demoSpeed, paid.picked) * 1000,
+  };
   return {
-    result,
-    childId,
-    newLineId: result.newLine ? result.newLine.id : null,
+    ...state,
+    buffs: paid.left,
+    registry: newLine ? registerLine(known, newLine) : known,
+    seeds: state.seeds.filter((s) => (s.id !== aId && s.id !== bId) || !isSeedConsumed(s.seed)),
+    pots: replacePot(state, potId, { ...plant, cross }),
+    totalBreeds: state.totalBreeds + 1,
+  };
+}
+
+/** A line that was drawn but that nobody has seen yet: its plant is still sealed. */
+const isHidden = (line: LineDef): boolean => !line.isBase && !line.finderConfirmed;
+
+/** The registry without lines that still wait in a sealed pot. Everything the player sees reads this one. */
+export function openRegistry(registry: Registry): Registry {
+  if (!Object.values(registry.lines).some(isHidden)) return registry;
+  return { lines: Object.fromEntries(Object.entries(registry.lines).filter(([, l]) => !isHidden(l))) };
+}
+
+/**
+ * new: this player is the First Finder and names the line. taken: another player crossed the pair first
+ * (Co-discoverer). parent: no new line, it took after a parent. known: a line the player has already.
+ */
+export type CrossOutcome = "new" | "taken" | "parent" | "known";
+
+/**
+ * Opens a ripe sealed plant and confirms its line. `shared` is that line on chain at this moment: when another
+ * player's cross got there while this plant was growing, theirs is the line (looks, name and First Finder).
+ */
+export function openPot(state: GroveState, potId: number, now: number, shared?: LineDef): { state: GroveState; lineId: string; outcome: CrossOutcome } | null {
+  const plant = state.pots.find((p) => p.id === potId)?.plant;
+  if (!plant?.cross?.sealed || now < plant.readyAt) return null;
+  const own = state.registry.lines[plant.seed.line];
+  const line = isHidden(own) && shared ? shared : own;
+  const pots = replacePot(state, potId, { ...plant, cross: { ...plant.cross, sealed: false } });
+  return {
+    lineId: own.id,
+    outcome: plant.cross.parents.includes(own.id) ? "parent" : !isHidden(own) ? "known" : line.discoverer ? "taken" : "new",
     state: {
       ...state,
-      registry: result.newLine ? registerLine(state.registry, result.newLine) : state.registry,
-      seeds: [...state.seeds.filter((s) => (s.id !== aId && s.id !== bId) || !isSeedConsumed(s.seed)), { id: childId, seed: result.child }],
-      nextId: childId + 1,
-      totalBreeds: state.totalBreeds + 1,
+      pots,
+      registry: isHidden(own) ? { lines: { ...state.registry.lines, [own.id]: { ...line, finderConfirmed: true } } } : state.registry,
     },
   };
+}
+
+/** A crossed plant gives its fruit or itself as a seed: the choice is open until its first harvest. */
+export const canKeepSeed = (plant: PlantPot): boolean => plant.cross !== undefined && !plant.cross.sealed && plant.cycle === 0;
+
+/** Digs up a ripe crossed plant as one seed, with no fruit. The pot is empty. */
+export function keepSeed(state: GroveState, potId: number, now: number): GroveState {
+  const plant = state.pots.find((p) => p.id === potId)?.plant;
+  if (!plant || !canKeepSeed(plant) || now < plant.readyAt) return state;
+  return { ...state, pots: replacePot(state, potId, null), seeds: [...state.seeds, { id: state.nextId, seed: plant.seed }], nextId: state.nextId + 1 };
+}
+
+/** True for a line this player found and has not named yet. A line found by someone else is named by them. */
+export const awaitsName = (line: LineDef): boolean => !line.isBase && !isHidden(line) && !line.discoverer && line.name === line.id;
+
+/** Takes over the names other players gave their lines since the last look (`shared`: chain lines by recipe id). */
+export function syncNames(state: GroveState, shared: ReadonlyMap<string, LineDef>): GroveState {
+  const late = Object.values(state.registry.lines).filter((l) => l.discoverer && l.name === l.id && (shared.get(l.id)?.name ?? l.id) !== l.id);
+  if (late.length === 0) return state;
+  return { ...state, registry: { lines: { ...state.registry.lines, ...Object.fromEntries(late.map((l) => [l.id, { ...l, name: shared.get(l.id)!.name }])) } } };
 }
 
 /** One name as the chain takes it: 1-14 characters, cut at a word. */
@@ -291,17 +383,18 @@ const BLOCKED_NAMES =
 const nameAllowed = (registry: Registry, name: string): boolean =>
   name.length > 0 && !BLOCKED_NAMES.test(name) && !Object.values(registry.lines).some((l) => l.name.toLowerCase() === name.toLowerCase());
 
-/** Names a line, once and for good. Unchanged state = refused (already named, taken or blocked). Clipped to 14 characters. */
+/** Names a line, once and for good. Unchanged state = refused (already named, another player's line, taken or blocked). Clipped to 14 characters. */
 export function nameLine(state: GroveState, lineId: string, name: string): GroveState {
   const line = state.registry.lines[lineId];
   const clean = clip(name);
-  if (!line || line.name !== line.id || !nameAllowed(state.registry, clean)) return state;
+  if (!line || !awaitsName(line) || !nameAllowed(state.registry, clean)) return state;
   return { ...state, registry: { lines: { ...state.registry.lines, [lineId]: { ...line, name: clean } } } };
 }
 
 /** Display name of a line, or its id. */
 export function lineName(registry: Registry, lineId: string): string {
   const line = registry.lines[lineId];
+  if (line?.discoverer && line.name === line.id) return "Unnamed line"; // its First Finder is still choosing
   return line?.name || lineId;
 }
 
@@ -327,15 +420,13 @@ export interface HarvestDone {
   seedReturned: boolean;
   /** Picked after the best window: every fruit lost one quality step. */
   late: boolean;
-  /** The line whose First Finder this harvest confirmed, or null. */
-  confirmedLine: string | null;
 }
 
-/** Harvests one cycle when the plant is ready. Weather mutations roll per fruit from the weather active now. */
+/** Harvests one cycle when the plant is ready (and opened, when it was crossed here). Weather mutations roll per fruit from the weather active now. */
 export function harvestPot(state: GroveState, potId: number, rng: bigint, demoSpeed: number, now: number): HarvestDone | null {
   const pot = state.pots.find((p) => p.id === potId);
   const plant = pot?.plant;
-  if (!plant || now < plant.readyAt) return null;
+  if (!plant || plant.cross?.sealed || now < plant.readyAt) return null;
   const w = state.weather;
   const late = now > bestUntil(plant);
   const result = harvest(
@@ -349,9 +440,6 @@ export function harvestPot(state: GroveState, potId: number, rng: bigint, demoSp
   const heaviest = fruits.reduce((best, f) => (f.weightG > best.weightG ? f : best), { weightG: state.heaviestG, line: "" });
   // Every plant gives 1-3 rounds by its traits, then the pot is empty (a starting seed is still in the bag).
   const next = plant.cycle + 1 < harvestCycles(plant.seed.traits) ? newPlant(plant.seed, plant.growRoll, plant.cycle + 1, plant.buffs, demoSpeed, now) : null;
-  // First Finder is reserved at the breed and confirmed by the first harvest of the line.
-  const line = state.registry.lines[plant.seed.line];
-  const confirmedLine = line.isBase || line.finderConfirmed ? null : line.id;
   let seeds = state.seeds;
   let nextId = state.nextId + fruits.length;
   if (result.seedReturned) {
@@ -363,10 +451,8 @@ export function harvestPot(state: GroveState, potId: number, rng: bigint, demoSp
     fruits,
     seedReturned: result.seedReturned,
     late,
-    confirmedLine,
     state: {
       ...state,
-      registry: confirmedLine ? { lines: { ...state.registry.lines, [line.id]: { ...line, finderConfirmed: true } } } : state.registry,
       seeds,
       nextId,
       fruits: [...fruits, ...state.fruits].slice(0, 60),

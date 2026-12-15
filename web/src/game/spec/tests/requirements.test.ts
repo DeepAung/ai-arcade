@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PARAMS, breed, expressLocus, expressSeed, harvestWindowSeconds, registerLine, type Seed } from "../index.ts";
-import { breedSeeds, createGrove, plantSeed } from "../../grove.ts";
+import { createGrove, crossInPot, plantSeed } from "../../grove.ts";
 import { REG, line, near, rev, seedOf } from "./helpers.ts";
 
 const DROOP = 5;
@@ -53,7 +53,7 @@ test("Apple parents with V = 9: children average V = 7.8 over 4,000 breeds", () 
 test("base seeds are never used up by planting or breeding", () => {
   let g = createGrove(0);
   g = plantSeed(g, 1, 0, 1n, 1, 0);
-  g = breedSeeds(g, 1, 2, { rng: rev("keep") }).state;
+  g = crossInPot(g, [1, 2], 1, { rng: rev("keep") }, 1, 0);
   assert.deepEqual(g.seeds.slice(0, 4).map((s) => s.seed), ["apple", "pear", "plum", "fig"].map((id) => seedOf(id)));
 });
 

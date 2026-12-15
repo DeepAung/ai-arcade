@@ -3,15 +3,13 @@ import { Crown, Map as MapIcon } from "lucide-react";
 import { SIGNATURE_PARTS, TRAIT_MAP, expressLine, lookName } from "@/game/spec";
 import { pathTo, type ExploreMap, type ExploreNode } from "@/game/explore";
 import { LineIcon, lineArt } from "./PixelArt";
-import { PanelHeading } from "./ui";
+import { PanelHeading, shortAddress } from "./ui";
 
 // Map geometry in px.
 const NODE_W = 88;
 const NODE_H = 58;
 const COLUMN = 132;
 const ROW = 68;
-
-const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 
 function founderText(n: ExploreNode): string {
   switch (n.founder) {
@@ -20,9 +18,9 @@ function founderText(n: ExploreNode): string {
     case "confirmed":
       return "You are the First Finder";
     case "reserved":
-      return "First Finder reserved: harvest it once to confirm";
+      return "First Finder reserved: harvest its seed on KUB once to confirm";
     case "other":
-      return `${n.explored ? "Explored" : "Not explored by you"} · First Finder ${n.finder ? short(n.finder) : "is someone else"}`;
+      return `${n.explored ? "Explored" : "Not explored by you"} · First Finder ${n.finder ? shortAddress(n.finder) : "is someone else"}`;
   }
 }
 
@@ -103,7 +101,7 @@ export function CodexMap({ map }: { map: ExploreMap }) {
           </div>
         ) : (
           <span className="text-ink-soft">
-            {bred.length > 0 ? "Tap a plant to see its path and what it was crossed from." : "Breed two different lines to open your first path. Tap a plant to see more about it."}
+            {bred.length > 0 ? "Tap a plant to see its path and what it was crossed from." : "Cross two different seeds in a pot to open your first path. Tap a plant to see more about it."}
           </span>
         )}
       </div>

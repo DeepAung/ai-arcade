@@ -129,7 +129,8 @@ lines only), `newTraitPermille` 30, `rarityWeights` 60/30/9/1 (draw max = their 
    order. Full canonical draws would need a contract change; the rng is unknown when calling, so order is no exploit.
 2. **Discovery mutation** is 1% per allele (as the contract), not per locus.
 3. **Rainbow** is rolled per fruit like the other mutations (spec property table); `rainbow` counts events.
-4. **First Finder** is reserved at the breed and confirmed by the finder's first harvest of the line. On chain, players
+4. **First Finder** is reserved at the breed. The browser grove confirms it when the player opens the ripe cross
+   (`openPot` in `grove.ts`); the contract still confirms it at the finder's first harvest of the line. On chain, players
    who get the line from its recipe before that are co-discoverers (`coDiscoverer`).
 5. **Codex trophy** is once per fruit claim today; `TODO(spec)` in `economy.ts` if it should be once per LINE.
 6. **Demo speed** divides the time (min 1 second); `?demo=N` beats `NEXT_PUBLIC_DEMO_SPEED`.

@@ -104,12 +104,23 @@ interface PixelTreeProps {
   size?: number | string;
   /** Grey, unpurchased shelf pot. */
   locked?: boolean;
+  /** A sealed cross: a shadow of a plant with a question mark, the same whatever grows inside. */
+  sealed?: boolean;
 }
 
 const TERRACOTTA = { rim: "#c2653c", rimLight: "#e07a4f", body: "#9a4a2a", shine: "#b85a35", base: "#5c2a17" };
 const SLATE_POT = { rim: "#6f6a66", rimLight: "#8b8580", body: "#56514d", shine: "#67615c", base: "#36322f" };
 
-export function PixelTree({ art, progress, mode, size = 112, locked = false }: PixelTreeProps) {
+const SEALED: PlantArt = {
+  leaf: { light: "#8d7bb8", main: "#5f4b8b", dark: "#3b2d5e" },
+  fruit: { light: "#5f4b8b", main: "#5f4b8b", dark: "#3b2d5e" },
+  canopy: "round",
+  shape: "round",
+  traits: [],
+};
+
+export function PixelTree({ art: grown, progress, mode, size = 112, locked = false, sealed = false }: PixelTreeProps) {
+  const art = sealed ? SEALED : grown;
   const pot = locked ? SLATE_POT : TERRACOTTA;
   const rawLeaf = art?.leaf ?? LEAF_COLORS[0];
   const fruitPal = art?.fruit ?? FRUIT_COLORS[0];
@@ -130,7 +141,8 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
     mode === "empty" ? "empty" : mode === "ready" ? "mature" : progress < 0.45 ? "sprout" : "sapling";
 
   const canopy = art?.canopy ?? "round";
-  const picture = usePicture(art?.picture);
+  const loaded = usePicture(grown?.picture); // a sealed plant asks for its picture too, so it is painted by the time it is opened
+  const picture = sealed ? null : loaded;
 
   return (
     <svg
@@ -302,6 +314,16 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
           )}
 
         </>
+      )}
+
+      {sealed && (stage === "sapling" || stage === "mature") && (
+        <g fill="#ffe27a" className="fx-blink" transform={stage === "sapling" ? "translate(0 2)" : undefined}>
+          <rect x="10" y="5" width="4" height="1" />
+          <rect x="13" y="6" width="1" height="2" />
+          <rect x="11" y="7" width="2" height="1" />
+          <rect x="11" y="8" width="1" height="1" />
+          <rect x="11" y="10" width="1" height="1" />
+        </g>
       )}
 
       {/* Trait overlays, the same on the drawing and on the picture */}

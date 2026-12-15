@@ -3,7 +3,7 @@
 import React from "react";
 import { Coins, Zap } from "lucide-react";
 import { harvestCycles, isSeedConsumed, type Registry } from "@/game/spec";
-import { POT_COSTS, bestUntil, lineName, type BasketFruit, type Pot, type Weather } from "@/game/grove";
+import { POT_COSTS, bestUntil, canKeepSeed, lineName, type BasketFruit, type PlantPot, type Pot, type Weather } from "@/game/grove";
 import { PixelFruitIcon, PixelTree, lineArt, plantArt } from "./PixelArt";
 import { RareAura } from "./RareFx";
 import { formatRemaining } from "./ui";
@@ -349,6 +349,8 @@ interface PotShelvesProps {
   burst: HarvestBurst | null;
   onPlant: (potId: number) => void;
   onHarvest: (potId: number) => void;
+  /** A ripe plant that was crossed in its pot: see what came out, then fruit or seed. */
+  onOpen: (potId: number) => void;
   onUnlock: (potId: number) => void;
   onFastGrow: (potId: number) => void;
   onClear: (potId: number) => void;
@@ -362,19 +364,31 @@ const potMode = (pot: Pot, now: number): PotMode => (!pot.plant ? "empty" : now 
 function potProgress(pot: Pot, now: number): number {
   const p = pot.plant;
   if (!p) return 0;
-  return Math.min(1, Math.max(0, (now - p.plantedAt) / (p.readyAt - p.plantedAt)));
+  return Math.min(1, Math.max(0, (now - p.plantedAt) / (countdownTo(p) - p.plantedAt)));
 }
+
+/** A sealed plant counts down to the latest it can be ripe: its real time would tell what grows inside. */
+const countdownTo = (plant: PlantPot): number => (plant.cross?.sealed ? plant.cross.latestAt : plant.readyAt);
+
+/** What the player may call the plant: its line, or the cross while nobody has looked. */
+const plantName = (plant: PlantPot, registry: Registry): string =>
+  plant.cross?.sealed ? plant.cross.parents.map((id) => lineName(registry, id)).join(" × ") : lineName(registry, plant.seed.line);
+
+/** A ripe plant whose fruit-or-seed choice is still open goes through the reveal dialog. */
+const opensFirst = (plant: PlantPot): boolean => Boolean(plant.cross?.sealed) || canKeepSeed(plant);
 
 function PotArt({ pot, registry, now, selected, burst, onClick }: { pot: Pot; registry: Registry; now: number; selected: boolean; burst: HarvestBurst | null; onClick: () => void }) {
   const mode = potMode(pot, now);
   const plant = pot.plant;
-  const name = plant ? lineName(registry, plant.seed.line) : "plant";
+  const sealed = Boolean(plant?.cross?.sealed);
+  const name = plant ? plantName(plant, registry) : "plant";
+  const art = plant && registry.lines[plant.seed.line];
   const label = !pot.unlocked
     ? `Pot ${pot.id + 1}, locked`
     : mode === "empty"
     ? `Pot ${pot.id + 1}, empty — plant a seed`
     : mode === "ready"
-    ? `Pot ${pot.id + 1}, ${name} ready to harvest`
+    ? `Pot ${pot.id + 1}, ${name} ready to ${sealed ? "reveal" : "harvest"}`
     : `Pot ${pot.id + 1}, ${name} growing`;
 
   return (
@@ -397,7 +411,8 @@ function PotArt({ pot, registry, now, selected, burst, onClick }: { pot: Pot; re
       </div>
       <div className={`aspect-square w-full max-w-[128px] ${mode === "ready" ? "animate-float-slow" : ""}`}>
         <PixelTree
-          art={plant ? plantArt(plant.seed, registry.lines[plant.seed.line]) : undefined}
+          art={plant && art ? plantArt(plant.seed, art) : undefined}
+          sealed={sealed}
           progress={potProgress(pot, now)}
           mode={mode}
           locked={!pot.unlocked}
@@ -419,7 +434,7 @@ function PotArt({ pot, registry, now, selected, burst, onClick }: { pot: Pot; re
   );
 }
 
-function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onUnlock, onFastGrow, onClear }: Omit<PotShelvesProps, "pots" | "selectedPotId" | "burst"> & { pot: Pot }) {
+function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onOpen, onUnlock, onFastGrow, onClear }: Omit<PotShelvesProps, "pots" | "selectedPotId" | "burst"> & { pot: Pot }) {
   const mode = potMode(pot, now);
   const plant = pot.plant;
 
@@ -452,12 +467,18 @@ function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onUnlock, onF
     const best = bestUntil(plant) - now;
     return (
       <div className="flex w-full max-w-[112px] flex-col items-center gap-1">
-        <button type="button" onClick={() => onHarvest(pot.id)} className="btn btn-sm w-full">
-          Harvest
-        </button>
+        {opensFirst(plant) ? (
+          <button type="button" onClick={() => onOpen(pot.id)} className="btn btn-sm btn-gold w-full">
+            {plant.cross?.sealed ? "Reveal" : "Collect"}
+          </button>
+        ) : (
+          <button type="button" onClick={() => onHarvest(pot.id)} className="btn btn-sm w-full">
+            Harvest
+          </button>
+        )}
         <span className="w-full truncate text-center text-[10px] font-semibold text-cream">
-          {lineName(registry, plant.seed.line)}
-          {cycles}
+          {plantName(plant, registry)}
+          {!plant.cross?.sealed && cycles}
         </span>
         <span className="text-center text-[10px] text-cream/80" title="Picked after the best window, every fruit loses one quality step">
           {best >= 0 ? `Best for ${formatRemaining(best)}` : "Late: quality −1"}
@@ -468,7 +489,7 @@ function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onUnlock, onF
   }
 
   const progress = potProgress(pot, now);
-  const remaining = Math.max(0, plant.readyAt - now);
+  const remaining = Math.max(0, countdownTo(plant) - now);
   return (
     <div className="flex w-full max-w-[112px] flex-col items-center gap-1">
       <div className="flex w-full items-center gap-1">
@@ -477,6 +498,7 @@ function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onUnlock, onF
             <div className="fx-progress h-full bg-leaf transition-[width] duration-200" style={{ width: `${Math.round(progress * 100)}%` }} />
           </div>
           <div className="mt-0.5 text-center text-[11px] font-bold tabular-nums text-cream">
+            {plant.cross?.sealed ? "≤ " : ""}
             {formatRemaining(remaining)}
           </div>
         </div>
@@ -509,7 +531,7 @@ function RemovePlant({ onClick }: { onClick: () => void }) {
 }
 
 export function PotShelves(props: PotShelvesProps) {
-  const { pots, selectedPotId, onPlant, onHarvest, onUnlock } = props;
+  const { pots, selectedPotId, onPlant, onHarvest, onOpen, onUnlock } = props;
   const shelves: Pot[][] = [];
   for (let i = 0; i < pots.length; i += POTS_PER_SHELF) {
     shelves.push(pots.slice(i, i + POTS_PER_SHELF));
@@ -518,7 +540,7 @@ export function PotShelves(props: PotShelvesProps) {
   const onPotClick = (pot: Pot) => {
     if (!pot.unlocked) onUnlock(pot.id);
     else if (!pot.plant) onPlant(pot.id);
-    else if (potMode(pot, props.now) === "ready") onHarvest(pot.id);
+    else if (potMode(pot, props.now) === "ready") (opensFirst(pot.plant) ? onOpen : onHarvest)(pot.id);
   };
 
   return (

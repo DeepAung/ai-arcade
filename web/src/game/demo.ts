@@ -99,7 +99,7 @@ export function deliverQuest(state: GroveState, orderId: string): { state: Grove
   if (!board || !order || board.done.includes(orderId)) return null;
   const fill = fillOrder(order, state.fruits);
   if (!fill.complete) return null;
-  const hybrids = Object.values(state.registry.lines).filter((l) => !l.isBase);
+  const hybrids = Object.values(state.registry.lines).filter((l) => !l.isBase && l.finderConfirmed); // not one still hidden in a sealed pot
   const line = hybrids.length > 0 ? hybrids[pickN(BigInt(keccak256(toUtf8Bytes(`PixelGrove.questSeed|${orderId}`))), 0n, hybrids.length)] : null;
   const seed: Seed | null = line && {
     line: line.id,

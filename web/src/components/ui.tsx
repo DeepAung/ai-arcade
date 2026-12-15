@@ -3,6 +3,9 @@ import { TIER_CONFIG } from "@/game/data";
 import type { Tier } from "@/game/types";
 import type { TierId } from "@/game/spec";
 
+/** 0x1234…abcd */
+export const shortAddress = (address: string): string => `${address.slice(0, 6)}…${address.slice(-4)}`;
+
 export function formatRemaining(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
   if (s < 60) return `${s}s`;

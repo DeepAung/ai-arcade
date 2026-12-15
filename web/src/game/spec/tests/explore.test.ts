@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { baseRegistry, type LineDef, type Registry } from "../index.ts";
-import { exploreMap, pathTo } from "../../explore.ts";
+import { exploreMap, pathTo, sharedLines } from "../../explore.ts";
 
 const ME = "0xAbC0000000000000000000000000000000000001";
 const OTHER = "0x9990000000000000000000000000000000000009";
@@ -68,4 +68,14 @@ test("no two plants overlap and children stand to the right of both parents, als
     for (const m of nodes) if (m !== n && m.column === n.column) assert.ok(Math.abs(m.row - n.row) >= 1, `${m.key} and ${n.key}`);
     for (const p of n.parents ?? []) assert.ok(map.nodes.get(p)!.column < n.column);
   }
+});
+
+test("sharedLines: chain lines under the browser's ids; the finder is kept only when it is somebody else", () => {
+  const chain = registry(bred("line-9", ["apple", "fig"], 1, { discoverer: OTHER, finderConfirmed: true, name: "Figgy" }), bred("line-10", ["pear", "line-9"], 2, { discoverer: ME }));
+  const shared = sharedLines(chain, ME.toLowerCase());
+  assert.deepEqual([...shared.keys()].sort(), [AF, AFP].sort(), "no base lines");
+  const [theirs, mine] = [shared.get(AF)!, shared.get(AFP)!];
+  assert.deepEqual([theirs.id, theirs.name, theirs.discoverer, theirs.finderConfirmed], [AF, "Figgy", OTHER, undefined]);
+  assert.deepEqual([mine.id, mine.name, mine.discoverer, mine.parents], [AFP, AFP, undefined, [AF, "pear"]]);
+  assert.equal(sharedLines(chain, "").get(AFP)!.discoverer, ME, "without a wallet the app cannot know it is mine");
 });
