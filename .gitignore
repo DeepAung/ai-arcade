@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Next.js
+web/.next/
+web/out/
+
+# Hardhat
+contracts/artifacts/
+contracts/cache/
+contracts/typechain-types/
+contracts/.hh-cache/
+
+# Secrets & env
+.env
+.env.*
+!.env.example
+
+# Proprietary Durian Entropy SDK (download via script, do not commit to public repo)
+contracts/contracts/entropy/
+web/src/lib/kub/durian-entropy.js
+
+# OS / Editor
+.DS_Store
+*.log

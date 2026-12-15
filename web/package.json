@@ -1,0 +1,30 @@
+{
+  "name": "pixel-grove-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "lint:ox": "oxlint src"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.98.0",
+    "@walletconnect/ethereum-provider": "^2.25.0",
+    "ethers": "^6.13.5",
+    "lucide-react": "^0.475.0",
+    "next": "^15.2.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.0.15",
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "oxlint": "^1.0.0",
+    "tailwindcss": "^4.0.15",
+    "typescript": "^5.8.2"
+  }
+}
