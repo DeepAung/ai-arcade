@@ -1,10 +1,11 @@
-// Block 2: harvest. One reveal `r` per harvest drives every fruit (see rng.ts for salts).
-// Today's slice leaves out: affixes, buffs, the golden harvest window. Sell rules live in economy.ts.
+// Block 2: harvest (spec rev 2). One reveal `r` per harvest (HarvestResolved.rng) drives every fruit (rng.ts salts).
+// Mutations roll per fruit AT HARVEST from the weather active then; Rainbow comes from rainbow events seen while
+// growing. Today's slice leaves out: affixes, buffs, the harvest sweet-spot window. Sell rules live in economy.ts.
 
 import { DEFAULT_PARAMS, type Params } from "./config.ts";
 import { MUTATIONS, QUALITIES, TIERS, TRAIT_MAP } from "./data.ts";
 import { D, FP, floorDiv, logNormalFp, pickN, roundDiv, salt } from "./rng.ts";
-import type { Fruit, HarvestResult, MutationId, Registry, Seed, WeatherHours } from "./types.ts";
+import type { Fruit, HarvestResult, HarvestWeather, LineDef, MutationId, Registry, Seed } from "./types.ts";
 
 /** Harvest cycles: none = 1, Perennial = 2, Evergreen = 3 (the highest wins, so both = 3). */
 export function harvestCycles(traits: readonly string[]): number {
@@ -16,10 +17,19 @@ export function fruitCount(B: number, params: Params = DEFAULT_PARAMS): number {
   return 1 + Math.floor(B / params.fruitPerB);
 }
 
-/** Chance (ppm) of a mutation after `hours` hours at `ratePpm` per hour: 1 - (1 - r)^hours. Integer, floor steps. */
-export function mutationChancePpm(ratePpm: number, hours: number): number {
+/**
+ * Harvests left for a plant: base plants with reusable base seeds are unlimited (Infinity, like the chain);
+ * bred plants have cycles - harvestsUsed (harvestsUsed from the chain, 0 if unknown).
+ */
+export function harvestsLeft(plant: Seed, line: LineDef, params: Params = DEFAULT_PARAMS): number {
+  if (line.isBase && params.baseSeedsReusable) return Infinity;
+  return Math.max(0, harvestCycles(plant.traits) - (plant.chain?.harvestsUsed ?? 0));
+}
+
+/** Chance (ppm) after `events` independent tries at `ratePpm` each: 1 - (1 - r)^events. Integer, floor steps. */
+export function mutationChancePpm(ratePpm: number, events: number): number {
   const rate = Math.max(0, Math.min(FP, ratePpm));
-  const n = Math.max(0, Math.floor(hours));
+  const n = Math.max(0, Math.floor(events));
   let survive = FP;
   for (let i = 0; i < n && survive > 0; i++) survive = floorDiv(survive * (FP - rate), FP);
   return FP - survive;
@@ -47,12 +57,27 @@ export function rollQuality(r: bigint, fruit: number, L: number, params: Params)
   return level;
 }
 
-function rollMutation(r: bigint, fruit: number, seed: Seed, weather: WeatherHours, params: Params): number {
+/**
+ * Chance (ppm) per fruit of one mutation for this plant and weather. Wet/Frozen/Golden/Starlit: the rate when that
+ * weather is active at harvest, else 0. Rainbow: 1 - (1 - 5%)^events. A boosting trait doubles the chance
+ * (Rainbow: doubles the per-event chance). Capped at 100%.
+ */
+export function fruitMutationChancePpm(
+  mutation: MutationId,
+  traits: readonly string[],
+  weather: HarvestWeather,
+  params: Params = DEFAULT_PARAMS,
+): number {
+  const boosted = traits.some((id) => TRAIT_MAP[id]?.mutationBoost === mutation);
+  const rate = Math.min(FP, params.mutationRatePpm[mutation] * (boosted ? params.mutationBoostMul : 1));
+  if (mutation === "rainbow") return mutationChancePpm(rate, weather.rainbow ?? 0);
+  return weather[mutation] ? rate : 0;
+}
+
+function rollMutation(r: bigint, fruit: number, seed: Seed, weather: HarvestWeather, params: Params): number {
   let best = -1;
   MUTATIONS.forEach((m, j) => {
-    const boosted = seed.traits.some((id) => TRAIT_MAP[id]?.mutationBoost === m.id);
-    const rate = params.mutationRatePpm[m.id] * (boosted ? params.mutationBoostMul : 1);
-    const chance = mutationChancePpm(rate, weather[m.id] ?? 0);
+    const chance = fruitMutationChancePpm(m.id, seed.traits, weather, params);
     const hit = pickN(r, salt(D.FRUIT_MUT, fruit, j), FP) < chance;
     if (hit && (best < 0 || m.multiplier > MUTATIONS[best].multiplier)) best = j;
   });
@@ -80,13 +105,14 @@ export function fruitPrice(
 }
 
 /**
- * Harvests one cycle with one reveal. `weather` = hours spent in each condition while growing (rainbow = events).
- * Fruit count 1 + floor(B/5); each fruit rolls tier, quality, weight and mutation independently.
+ * Harvests one cycle with one reveal (HarvestResolved.rng). `weather` = what is active at harvest, plus rainbow
+ * events seen while growing. Fruit count 1 + floor(B/5); each fruit rolls tier, quality, weight and mutation
+ * independently. When several mutations hit, the highest multiplier wins.
  */
 export function harvest(
   plant: Seed,
   r: bigint,
-  weather: WeatherHours,
+  weather: HarvestWeather,
   registry: Registry,
   params: Params = DEFAULT_PARAMS,
 ): HarvestResult {
@@ -101,6 +127,7 @@ export function harvest(
     const weightG = floorDiv(line.w0g * (100 + params.weightPctPerB * plant.genes.B) * ln, 100 * FP);
     const mut = rollMutation(r, i, plant, weather, params);
     fruits.push({
+      line: plant.line,
       tier: TIERS[tier].id,
       quality: QUALITIES[quality].id,
       weightG,
@@ -108,7 +135,7 @@ export function harvest(
       price: fruitPrice(tier, quality, mut, weightG, line.w0g, params),
     });
   }
-  const returnPct = line.isBase ? params.baseSeedReturnPct : params.bredSeedReturnPct;
-  const seedReturned = pickN(r, salt(D.SEED_RETURN, 0), 100) < returnPct;
+  // Mirrors the chain: only bred lines (depth > 0) return a seed, one draw per cycle.
+  const seedReturned = !line.isBase && pickN(r, salt(D.SEED_RETURN, 0), 100) < params.bredSeedReturnPct;
   return { fruits, seedReturned, cycles: harvestCycles(plant.traits) };
 }

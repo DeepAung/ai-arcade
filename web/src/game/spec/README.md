@@ -1,114 +1,116 @@
 # Pixel Grove spec logic (`web/src/game/spec/`)
 
-Pure TypeScript for Block 1 (breeding) and Block 2 (harvest). No React, no network. It is meant to move into the
-contract later, so every number is an integer and every random draw comes from **one 256-bit reveal** (`r`).
+Pure TypeScript for Pixel Grove spec **rev 2** (`docs/Pixel_Grove___Block_12__2.md`): breeding, grow time, harvest,
+prices. No React, no network. "Roll on chain, compute in browser": the contract stores one 256-bit `rng` per roll
+(`rngOf(rollId)`) and settles the breed verdict; this module recomputes everything else from that number, so
+anyone can check it.
 
 ```ts
 import { ... } from "@/game/spec";
 ```
 
-The exports below are stable. Pass `r` as a `bigint` (a Durian Entropy reveal on KUB Mainnet, any 256-bit number in tests).
+**Node >= 22.18** is needed to run the tests (TypeScript type stripping, `web/package.json` `engines`).
 
 ## The flow in one picture
 
 ```
-makeSeed(line) ──┐
-                 ├─ breed(a, b, r, registry) ─► { child, outcome, newLine }   (one reveal per breed)
-makeSeed(line) ──┘            └─ newLine? ─► registerLine(registry, newLine)  (the discovered-line list)
+chain: game.lines(id) ─► lineFromChain ─► registry   (looks belong to the LINE, fixed at discovery)
+chain: nft.getSeed(id) ─► seedFromChain(s, registry) (a plant = line + V/B/L + up to 2 traits)
 
-plant ─► growSeconds(seed, r, getDemoSpeed())     (one reveal when planting)
-ripe  ─► harvest(seed, r, weatherHours, registry) (one reveal per harvest, repeat for each cycle)
-draw  ─► expressSeed(seed) + LOCI + TRAITS        (what to paint)
+breed(a, b, rngOf(roll), registry, params, { line, known })  ─► { child, outcome, newLine }
+      └─ verdict from BreedResolved: the chain decides known/new; the module never re-derives it
+plant ─► growSeconds(seed, growRng(rngOf(seed.rollId), cycle), demoSpeed)
+ripe  ─► harvest(seed, rngOf(harvestRoll), weatherNow, registry) ─► fruits (+ seedReturned for bred plants)
+draw  ─► expressSeed(seed, registry) = expressLine(line)
 ```
 
 ## Types
 
 | Type | What it is |
 | --- | --- |
-| `Seed` | A seed and a plant (same thing): `{ line, depth, parents, alleles, genes: {V,B,L}, traits }`. `alleles` has 5 pairs (hidden), each number indexes `LOCI[i].alleles`. |
-| `LineDef` | A line: `id`, `name`, `isBase`, `depth`, `parents`, `mu`, `h2` (permille), `signatureTraits`, `w0g`. |
-| `Registry` | `{ lines }`: base lines plus every discovered line. Make one with `baseRegistry()`. Never mutate it. |
-| `Look` | One expressed locus: `{ allele }`, or `{ allele, second }` for two-tone leaf or fruit colour. |
-| `Fruit` | `{ tier, quality, weightG, mutation, price }`. |
+| `LineDef` | A line: `id`, `name`, `isBase`, `depth`, `parents` (sorted), `alleles` (5 pairs: the line's looks), `mu`, `h2` (permille), `signatureTraits`, `w0g`, `signaturePart`, `chainId`, `discoverer`. |
+| `Seed` | A seed and a plant (same thing): `{ line, depth, parents, genes: {V,B,L}, traits, chain? }`. No alleles: looks come from the line. `traits` keep the chain slot order (trait1, trait2). |
+| `Registry` | `{ lines }`: base lines plus every discovered line. `baseRegistry()` or `registryFromChain(...)`. Never mutate it. |
+| `BreedVerdict` | `{ line, known }` from the chain's `BreedResolved` event (`line` as a registry id, see `chainLineKey`). |
+| `HarvestWeather` | Weather active at harvest: `{ wet, frozen, golden, starlit }` booleans, plus `rainbow` = rainbow events seen while growing. |
+| `Fruit` | `{ line, tier, quality, weightG, mutation, price }`. |
 | `HarvestResult` | `{ fruits, seedReturned, cycles }`. |
-| `WeatherHours` | Hours spent in each condition while growing, e.g. `{ wet: 6, golden: 1 }`. Rainbow counts events. |
 
 ## Functions
 
-**Make a starting seed** (8 base lines: apple, pear, plum, pine_berry, fig, lemon, peach, moon_lychee)
+**Load from the chain**
 ```ts
-import { BASE_LINES, baseRegistry, makeSeed } from "@/game/spec";
-const registry = baseRegistry();
-const apple = makeSeed(BASE_LINES.find((l) => l.id === "apple")!);
+import { registryFromChain, seedFromChain, chainLineKey } from "@/game/spec";
+const registry = registryFromChain(ids.map((id) => [id, await game.lines(id)] as const)); // ids 1..lineCount-1
+const plant = seedFromChain(await nft.getSeed(tokenId), registry, tokenId);
 ```
+Chain line ids 1..8 are the base slugs (`apple` ... `moon_lychee`); later ids are `"line-<n>"`. Trait ids 1..22 follow
+`TRAITS` order (`traitFromChain`, `traitToChain`). Genotypes unpack with `alleleOf(genotype, locus, side)` / `decodeGenotype`.
 
-**Breed** two seeds with one reveal. It does not change `registry`; save a discovery yourself.
+**Breed** with one reveal and the chain's verdict. It does not change `registry`; store `newLine` with `registerLine`
+(which never overwrites a registered line or recipe), or reload the line from the chain.
 ```ts
 import { breed, registerLine } from "@/game/spec";
-const { child, outcome, newLine } = breed(apple, fig, r, registry);
+const { child, outcome, newLine } = breed(a, b, rng, registry, undefined, { line: chainLineKey(ev.line), known: ev.known });
 // outcome: "same" | "discovered" | "known" | "parentA" | "parentB"
-const nextRegistry = newLine ? registerLine(registry, newLine) : registry;
 ```
-The recipe of a pair is the line id `pairLineId(a.line, b.line)`, e.g. `"(apple+fig)"`, in either order.
+Without a verdict (offline demo, tests) the rules decide locally: same line 100%; known recipe 100% that line
+(p_known = 1.0, no draw); new pair 40% new line, else 50/50 a parent line. Offline line ids are `"(a+b)"`.
 
-**Grow time** in seconds. Roll `r` when planting; show the countdown at once.
+**Starting seeds**: `makeSeed(baseLine)` = centre genes + the line's FIRST signature trait. They are never used up
+(`baseSeedsReusable`, `isSeedConsumed(line)`); bred seeds are.
+
+**Grow time** in seconds; every harvest cycle has its own countdown.
 ```ts
-import { growSeconds, getDemoSpeed } from "@/game/spec";
-const seconds = growSeconds(child, r, getDemoSpeed()); // ?demo=60 or NEXT_PUBLIC_DEMO_SPEED=60 makes it 60x faster
+import { growSeconds, growRng, getInitialDemoSpeed, getDemoSpeed } from "@/game/spec";
+const [speed, setSpeed] = useState(getInitialDemoSpeed); // render-safe (env only)
+useEffect(() => setSpeed(getDemoSpeed()), []);           // ?demo=N read after mount: no hydration mismatch
+const seconds = growSeconds(plant, growRng(rngOfSeedRoll, plant.chain?.harvestsUsed ?? 0), speed);
 ```
 
-**Harvest** one cycle (a plant gives `cycles` of them: 1, 2 for Perennial, 3 for Evergreen).
+**Harvest** one cycle (1, Perennial 2, Evergreen 3; `harvestsLeft(plant, line)`; base plants: unlimited).
 ```ts
 import { harvest } from "@/game/spec";
-const { fruits, seedReturned, cycles } = harvest(child, r, { wet: 6 }, registry);
-fruits.forEach((f) => console.log(f.tier, f.quality, f.weightG, f.mutation, f.price));
+const { fruits, seedReturned } = harvest(plant, rng, { wet: true, rainbow: 1 }, registry);
 ```
+Mutations roll **per fruit at harvest** from the weather active then: Wet 15% (x2), Frozen 10% (x3), Golden 5% (x5),
+Starlit 3% (x10); Rainbow 5% per rainbow event seen while growing (x25). A boosting trait (Dewy, Crystal veins,
+Glowing fruit, Shimmering) doubles its chance. Several hits: the highest multiplier wins. Bred plants return a seed
+10% per harvest; starting seeds never need to.
 
-**Cultivar code** (for the Codex: line + 5 visible looks + traits; hidden alleles are not part of it)
-```ts
-import { cultivarCode } from "@/game/spec";
-cultivarCode(apple); // "apple|round.leaf.round.red.plain|"
-```
+**Looks and Codex**: `expressLine(line)` / `expressSeed(seed, registry)` (5 `Look`s: tree, leaf, fruitShape,
+fruitColor, pattern), `lookName`, `lookCode(line)`. `cultivarCode(seed)` = `line|sorted traits`. The Codex counts lines.
 
-**Looks to draw** (what the plant shows)
-```ts
-import { expressSeed, lookName, LOCI } from "@/game/spec";
-const looks = expressSeed(child); // 5 Look, order = LOCI: tree, leaf, fruitShape, fruitColor, pattern
-const leaf = looks[1];            // { allele: 2, second: 3 } means two-tone: main colour, then highlight
-LOCI[1].alleles[leaf.allele].id;  // "lime"  (ids are stable: use them as sprite and palette keys)
-lookName(1, leaf);                // "Lime/Olive"
-child.traits;                     // trait ids, see TRAITS / TRAIT_MAP for name, rarity, cycles
-```
-`LOCI[i].alleles[k]` has `{ id, name, dom }`. The visual palette is yours: key it by allele id.
-
-**Other useful bits**: `TRAITS`, `TRAIT_MAP`, `TIERS`, `QUALITIES`, `MUTATIONS`, `harvestCycles(traits)`, `fruitCount(B)`,
-`resolveDemoSpeed(search, env)` (pure, for tests).
+**Prices**: `fruitPrice`, `sellOptions`, `auctionSettlement`, `seedPrice` (`economy.ts`: weight factor cap x1.5, merchant cap 16,000,
+Codex trophy, auction fee).
 
 ## Config (`config.ts`, one object: `DEFAULT_PARAMS`)
 
-Every function takes an optional last `params` argument. Change numbers there, not in the code.
-- Tier climb chance `tierStepPermille` (q = 0.30 per step, the last step is Mythic, so Mythic is 0.243%) and tier prices `tierBasePrices`.
-  Default prices: Common 5, Uncommon 12, Rare 40, Epic 200, Legendary 900, Mythic 1,600 (option B). The first spec draft is `SPEC_V1_TIER_PRICES`.
-- `pDiscPermille` 400, `pKnownPermille` 900, `mutationPermille` 10, `newTraitPermille` 30, quality odds, weight spread, mutation rates.
+Every function takes an optional last `params` argument. Values marked `[chain]` are hardcoded in the contract:
+change both or the browser and chain disagree. Main ones: `pDiscPermille` 400, `mutationPermille` 10 (per allele, new
+lines only), `newTraitPermille` 30, `rarityWeights` 60/30/9/1 (draw max = their sum), `bredSeedReturnPct` 10,
+`mutationRatePpm`, `baseSeedsReusable`, tier odds and prices.
 
 ## Decisions where the spec was open
 
-1. **Demo speed** divides the time (`60` = 60x faster), minimum 1 second. The URL `?demo=N` beats `NEXT_PUBLIC_DEMO_SPEED`.
-2. **Allele order** inside each locus is sorted D, I, R, then spec table order (the spec lists leaf and fruit colours in two columns). The **lower index is the tie-break winner** and the **main colour** in two-tone.
-3. **Tier prices** are in config (see above), not in `TIERS`.
-4. **W0 in the price**: price uses `W / W0` of the plant's own line, so the "average fruit worth ~32 coins" holds for every line.
-5. **Wet/Frozen/Golden/Starlit** use whole hours (rounded down); **Rainbow** takes the number of events. A trait that boosts a mutation doubles its per-hour rate.
-6. **Bred line ids** are `"(a+b)"` of the sorted parent line ids (unique, same in either order). The AI name is stored separately in `LineDef.name`.
-7. **New line W0** = mean of the parents' W0 x 0.9..1.1. **Signature part** = one of 16, from a draw (spec says pair hash; a draw from the same reveal keeps it contract friendly).
-8. **Left out today**: affixes, buffs, the golden harvest window (no late-harvest quality penalty), first-discoverer claims (that is contract state), Block 4 selling.
-9. **Seed return**: one roll per harvest cycle (`seedReturned`): base lines 100%, bred lines 10%.
+1. **Parent order**: the contract draws in the call order of `breed(seedA, seedB)` (allele side, trait slots,
+   fallback parent), so this module does too, to stay bit-exact. Anything order-free in meaning is canonical: the
+   recipe key and a new line's parents are sorted, `cultivarCode` sorts traits, harvest and cycles ignore trait
+   order. Full canonical draws would need a contract change; the rng is unknown when calling, so order is no exploit.
+2. **Discovery mutation** is 1% per allele (as the contract), not per locus.
+3. **Rainbow** is rolled per fruit like the other mutations (spec property table); `rainbow` counts events.
+4. **Base plants** never record `harvestsUsed` on chain, so their grow cycle is always 0.
+5. **Codex trophy** is once per fruit claim today; `TODO(spec)` in `economy.ts` if it should be once per LINE.
+6. **Demo speed** divides the time (min 1 second); `?demo=N` beats `NEXT_PUBLIC_DEMO_SPEED`.
+7. **Allele order** inside a locus is D, I, R; the lower index wins ties and is the main colour in two-tone.
+8. **Left out today**: the harvest sweet-spot window, the AI image pipeline, affixes, buffs.
 
-## Porting to Solidity
+## Porting / chain parity
 
-See the salt table at the top of `rng.ts`. `pick(r, salt, max)` is `EntropyLib.pick` byte for byte (tested with outputs of the real contract).
-Normal and log-normal use one `pick(r, salt, 2^192)` cut into twelve 16-bit chunks (Irwin-Hall), and `expFp` is integer-only.
-Everything is `floor` or round-half-up integer maths; mirror `floorDiv` and `roundDiv` with `int256`.
+See the salt table at the top of `rng.ts`. `pick(r, salt, max)` is `EntropyLib.pick` byte for byte (tested with
+outputs of the real contract). Normal and log-normal use one `pick(r, salt, 2^192)` cut into twelve 16-bit chunks.
+Everything is floor or round-half-up integer maths.
 
 ## Tests
 
-`pnpm test` (Node's built-in runner, no extra packages). The tests use fixed reveals, so results do not change between runs.
+`pnpm test` in `web/` (Node's built-in runner, no extra packages). Fixed reveals, so results never change between runs.

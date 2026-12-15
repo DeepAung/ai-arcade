@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { baseGrowSeconds, getDemoSpeed, growFactorFp, growSeconds, resolveDemoSpeed, type Seed } from "../index.ts";
+import { baseGrowSeconds, getDemoSpeed, getInitialDemoSpeed, growFactorFp, growRng, growSeconds, resolveDemoSpeed, type Seed } from "../index.ts";
 import { near, rev, seedOf } from "./helpers.ts";
 
 const at = (depth: number, V = 5): Seed => ({ ...seedOf("apple"), depth, genes: { V, B: 5, L: 5 } });
@@ -60,4 +60,30 @@ test("resolveDemoSpeed: URL ?demo=N wins, then env, default 1, junk ignored", ()
   assert.equal(resolveDemoSpeed("?demo=-3", undefined), 1);
   assert.equal(resolveDemoSpeed("?demo=99999999", undefined), 100000);
   assert.equal(getDemoSpeed() >= 1, true); // Node: no window, env unset -> 1
+});
+
+test("growRng: seed roll + cycle, wrapping at 2^256; each cycle has its own countdown", () => {
+  const r = rev("grow-roll");
+  assert.equal(growRng(r, 0), r);
+  assert.equal(growRng(r, 2), r + 2n);
+  assert.equal(growRng((1n << 256n) - 1n, 1), 0n);
+  assert.throws(() => growRng(r, -1));
+  assert.throws(() => growRng(r, 1.5));
+  const deep: Seed = { ...seedOf("apple"), depth: 3 };
+  const times = [0, 1, 2].map((c) => growSeconds(deep, growRng(r, c)));
+  assert.ok(new Set(times).size > 1, `cycles differ: ${times}`);
+});
+
+test("getInitialDemoSpeed is render-safe: env only, ignores the URL", () => {
+  const g = globalThis as { location?: unknown };
+  const had = "location" in g;
+  const old = g.location;
+  g.location = { search: "?demo=60" };
+  try {
+    assert.equal(getInitialDemoSpeed(), resolveDemoSpeed(null, process.env.NEXT_PUBLIC_DEMO_SPEED));
+    assert.equal(getDemoSpeed(), 60, "after mount the URL wins");
+  } finally {
+    if (had) g.location = old;
+    else delete g.location;
+  }
 });

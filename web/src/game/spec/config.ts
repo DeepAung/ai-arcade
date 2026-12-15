@@ -1,16 +1,16 @@
-// All tunable numbers live here. Everything is an integer so the same maths can move into Solidity.
-// "Seasonal" values may change per season; the rest are fixed by the spec.
+// All tunable numbers live here (spec rev 2). Everything is an integer so the same maths matches the contract.
+// "Seasonal" values may change per season; the rest are fixed by the spec. Values the contract hardcodes are
+// marked [chain]: changing them here makes the browser disagree with the chain.
 
 export interface Params {
   // Breeding
-  pDiscPermille: number; // new pair -> new line (0.4)
-  pKnownPermille: number; // known recipe -> its line (0.9)
-  mutationPermille: number; // per allele received (1%)
+  pDiscPermille: number; // [chain] new pair -> new line (0.4). A known recipe always gives its line (p_known = 1.0, no draw).
+  mutationPermille: number; // [chain] per allele, only when a new line is created (1%)
   newTraitPermille: number; // new trait per breeding (3%)
   traitInheritPermille: number; // each parent trait passes on (50%)
   maxTraits: number;
   geneNoiseSigmaMilli: number; // eps ~ N(0, 0.8) -> 800
-  rarityWeights: readonly [number, number, number, number]; // common, rare, epic, legendary (sum 100)
+  rarityWeights: readonly [number, number, number, number]; // [chain] common, rare, epic, legendary (the draw max is their sum)
   signatureWeightMul: number; // signature traits weigh x3
   partLibrarySize: number; // signature part library for bred lines
   // Grow time
@@ -33,11 +33,12 @@ export interface Params {
   weightSigmaPpm: number; // LogNormal(0, 0.25)
   weightPctPerB: number; // +3% per B
   baseW0g: number; // 0.2 kg
-  baseSeedReturnPct: number;
-  bredSeedReturnPct: number;
-  /** Mutation chance per hour (rainbow: per event), in ppm. */
+  /** Rev 2: starting (base) seeds are never used up, by planting or breeding. The lead may change this. */
+  baseSeedsReusable: boolean;
+  bredSeedReturnPct: number; // [chain] bred plant: chance per harvest cycle to return a seed (10%)
+  /** Mutation chance in ppm: per fruit at harvest while that weather is active; rainbow = per event seen while growing. */
   mutationRatePpm: Readonly<Record<"wet" | "frozen" | "golden" | "starlit" | "rainbow", number>>;
-  mutationBoostMul: number; // trait doubles the rate
+  mutationBoostMul: number; // a boosting trait doubles the chance
   // Economy (Research Desk price brief, 15 Dec 2026; adopted by the team)
   /** Cap on the weight price factor W/W0, in percent (150 = x1.5). The weight itself is not capped. */
   weightPriceCapPct: number;
@@ -54,7 +55,6 @@ export const SPEC_V1_TIER_PRICES = [5, 12, 40, 150, 600, 2500] as const;
 
 export const DEFAULT_PARAMS: Params = {
   pDiscPermille: 400,
-  pKnownPermille: 900,
   mutationPermille: 10,
   newTraitPermille: 30,
   traitInheritPermille: 500,
@@ -80,9 +80,9 @@ export const DEFAULT_PARAMS: Params = {
   weightSigmaPpm: 250000,
   weightPctPerB: 3,
   baseW0g: 200,
-  baseSeedReturnPct: 100,
+  baseSeedsReusable: true,
   bredSeedReturnPct: 10,
-  mutationRatePpm: { wet: 30000, frozen: 20000, golden: 10000, starlit: 20000, rainbow: 50000 },
+  mutationRatePpm: { wet: 150000, frozen: 100000, golden: 50000, starlit: 30000, rainbow: 50000 },
   mutationBoostMul: 2,
   weightPriceCapPct: 150,
   merchantCapCoins: 16000,
@@ -115,14 +115,29 @@ export function resolveDemoSpeed(search?: string | null, envValue?: string | nul
   return parse(fromUrl) ?? parse(envValue) ?? 1;
 }
 
-/** Reads the browser URL and the build-time env. Call it where you plant. */
-export function getDemoSpeed(): number {
-  let env: string | undefined;
+function envDemoSpeed(): string | undefined {
   try {
-    env = process.env.NEXT_PUBLIC_DEMO_SPEED;
+    return process.env.NEXT_PUBLIC_DEMO_SPEED;
   } catch {
-    env = undefined;
+    return undefined;
   }
+}
+
+/**
+ * Render-safe demo speed: the build-time env only (same on server and client, so no hydration mismatch).
+ * Use it for the first render, then switch to getDemoSpeed() after mount.
+ */
+export function getInitialDemoSpeed(): number {
+  return resolveDemoSpeed(null, envDemoSpeed());
+}
+
+/**
+ * Demo speed with the browser URL (?demo=N) taken into account. It reads `location`, so call it AFTER mount
+ * (in useEffect or an event handler), never during render: the server has no URL and React would report a
+ * hydration mismatch. Example: `const [speed, setSpeed] = useState(getInitialDemoSpeed);
+ * useEffect(() => setSpeed(getDemoSpeed()), []);`
+ */
+export function getDemoSpeed(): number {
   const search = typeof globalThis !== "undefined" && "location" in globalThis ? (globalThis as { location?: { search?: string } }).location?.search : undefined;
-  return resolveDemoSpeed(search, env);
+  return resolveDemoSpeed(search, envDemoSpeed());
 }

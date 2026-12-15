@@ -1,4 +1,4 @@
-// Spec tables, copied from docs/Pixel_Grove___Block_12_.md. Order inside a locus = dominance order
+// Spec tables, copied from docs/Pixel_Grove___Block_12__2.md (rev 2). Order inside a locus = dominance order
 // (D first, then I, then R); inside the same level, spec table order. Do not reorder: allele numbers are
 // indices into these lists and become the on-chain encoding.
 
@@ -174,7 +174,7 @@ export const QUALITIES: readonly { id: QualityId; name: string; priceTenths: num
   { id: "iridium", name: "Iridium", priceTenths: 80 },
 ];
 
-/** Order matters: it is the draw index (salt j) in the harvest. */
+/** Order matters: it is the draw index (salt j) in the harvest. The first four are weather mutations. */
 export const MUTATIONS: readonly { id: MutationId; name: string; multiplier: number }[] = [
   { id: "wet", name: "Wet", multiplier: 2 },
   { id: "frozen", name: "Frozen", multiplier: 3 },
@@ -183,7 +183,7 @@ export const MUTATIONS: readonly { id: MutationId; name: string; multiplier: num
   { id: "rainbow", name: "Rainbow", multiplier: 25 },
 ];
 
-// ---- 8 base lines ----
+// ---- 8 base lines (chain line ids 1..8 in this order) ----
 
 interface BaseSpec {
   id: string;
@@ -210,7 +210,7 @@ const BASE_SPECS: readonly BaseSpec[] = [
   { id: "moon_lychee", name: "Moon Lychee", tree: ["tall", "palm"], leaf: ["silver", "silver"], fruitShape: ["cluster", "cluster"], fruitColor: ["white_pearl", "white_pearl"], pattern: ["lace", "lace"], genes: { V: 3, B: 3, L: 9 }, h2: 300, signature: ["glowing_fruit", "variegated"], soil: "Ash" },
 ];
 
-function baseLine(s: BaseSpec): LineDef {
+function baseLine(s: BaseSpec, index: number): LineDef {
   const pairs: AllelePair[] = LOCUS_IDS.map((locus) => {
     const [x, y] = s[locus];
     return [alleleIndex(locus, x), alleleIndex(locus, y)] as const;
@@ -226,7 +226,9 @@ function baseLine(s: BaseSpec): LineDef {
     signatureTraits: s.signature,
     soil: s.soil,
     w0g: 200,
-    baseAlleles: pairs,
+    signaturePart: 0,
+    alleles: pairs,
+    chainId: index + 1,
   };
 }
 

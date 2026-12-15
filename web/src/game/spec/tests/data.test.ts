@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_PARAMS, SPEC_V1_TIER_PRICES, BASE_LINES, LOCI, TIERS, QUALITIES, MUTATIONS, TRAITS, TRAIT_MAP, expressSeed, makeSeed } from "../index.ts";
+import { DEFAULT_PARAMS, SPEC_V1_TIER_PRICES, BASE_LINES, LOCI, TIERS, QUALITIES, MUTATIONS, TRAITS, TRAIT_MAP, baseRegistry, expressLine, expressSeed, makeSeed } from "../index.ts";
 
 test("5 loci with 8 / 12 / 6 / 12 / 8 looks = 46, and 55,296 faces", () => {
   assert.deepEqual(LOCI.map((l) => l.alleles.length), [8, 12, 6, 12, 8]);
@@ -31,9 +31,10 @@ test("8 base lines: V+B+L = 15, valid signature traits, and the visible look is 
     assert.equal(l.mu.V + l.mu.B + l.mu.L, 15, l.id);
     assert.equal(l.signatureTraits.length, 2);
     for (const t of l.signatureTraits) assert.ok(TRAIT_MAP[t], t);
-    const looks = expressSeed(makeSeed(l));
+    const looks = expressLine(l);
+    assert.deepEqual(expressSeed(makeSeed(l), baseRegistry()), looks, `${l.id} seed shows the line's looks`);
     looks.forEach((lk, i) => {
-      assert.equal(lk.allele, l.baseAlleles![i][0], `${l.id} locus ${i} shows the bold allele`);
+      assert.equal(lk.allele, l.alleles[i][0], `${l.id} locus ${i} shows the bold allele`);
       assert.equal(lk.second, undefined, `${l.id} locus ${i} not two-tone`);
     });
   }

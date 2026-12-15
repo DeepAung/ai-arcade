@@ -9,11 +9,13 @@ import {
   fruitPrice,
   harvest,
   harvestCycles,
+  fruitMutationChancePpm,
+  harvestsLeft,
   mutationChancePpm,
   type Seed,
 } from "../index.ts";
 import { rollQuality, rollTier } from "../harvest.ts";
-import { REG, line, near, rev, seedOf } from "./helpers.ts";
+import { REG, line, near, rev, seedOf, withBredLine } from "./helpers.ts";
 
 const plant = (B: number, L = 0, traits: string[] = []): Seed => ({ ...seedOf("apple"), genes: { V: 5, B, L }, traits });
 
@@ -73,44 +75,69 @@ test("weight: W0 x (1 + 0.03B) x LogNormal(0, 0.25): mean ratio 1.19 at B = 5, n
   assert.ok(min > 0);
 });
 
-test("mutation chance P = 1 - (1 - r)^hours", () => {
-  near(mutationChancePpm(30_000, 10) / 1e6, 1 - 0.97 ** 10, 0.0005);
+test("rainbow chance P = 1 - (1 - r)^events", () => {
+  near(mutationChancePpm(50_000, 10) / 1e6, 1 - 0.95 ** 10, 0.0005);
   near(mutationChancePpm(50_000, 1) / 1e6, 0.05, 0.0001);
-  assert.equal(mutationChancePpm(30_000, 0), 0);
-  assert.equal(mutationChancePpm(30_000, -5), 0);
+  assert.equal(mutationChancePpm(50_000, 0), 0);
+  assert.equal(mutationChancePpm(50_000, -5), 0);
   assert.equal(mutationChancePpm(1_000_000, 1), 1_000_000);
 });
 
-test("no weather means no mutation; 10 wet hours gives about 26% Wet", () => {
+test("per-fruit chance at harvest: Wet 15%, Frozen 10%, Golden 5%, Starlit 3% while active, 0 otherwise", () => {
+  const want = { wet: 150_000, frozen: 100_000, golden: 50_000, starlit: 30_000 } as const;
+  for (const [m, ppm] of Object.entries(want) as [keyof typeof want, number][]) {
+    assert.equal(fruitMutationChancePpm(m, [], { [m]: true }), ppm, m);
+    assert.equal(fruitMutationChancePpm(m, [], {}), 0, `${m} off`);
+  }
+  assert.equal(fruitMutationChancePpm("rainbow", [], { rainbow: 1 }), 50_000);
+  assert.equal(fruitMutationChancePpm("rainbow", [], {}), 0);
+  // A boosting trait doubles the chance.
+  assert.equal(fruitMutationChancePpm("wet", ["dewy"], { wet: true }), 300_000);
+  assert.equal(fruitMutationChancePpm("frozen", ["crystal_veins"], { frozen: true }), 200_000);
+  assert.equal(fruitMutationChancePpm("starlit", ["glowing_fruit"], { starlit: true }), 60_000);
+  assert.equal(fruitMutationChancePpm("rainbow", ["shimmering"], { rainbow: 2 }), mutationChancePpm(100_000, 2));
+  assert.equal(fruitMutationChancePpm("wet", ["glowing_fruit"], { wet: true }), 150_000, "other boosts do nothing");
+});
+
+test("no weather means no mutation; Wet weather at harvest gives about 15% Wet fruit", () => {
   for (let i = 0; i < 300; i++) for (const f of harvest(plant(0), rev(`nm${i}`), {}, REG).fruits) assert.equal(f.mutation, null);
   const n = 4000;
   let wet = 0;
   for (let i = 0; i < n; i++) {
-    const f = harvest(plant(0), rev(`wet${i}`), { wet: 10 }, REG).fruits[0];
+    const f = harvest(plant(0), rev(`wet${i}`), { wet: true }, REG).fruits[0];
     assert.ok(f.mutation === null || f.mutation === "wet");
     if (f.mutation === "wet") wet++;
   }
-  near(wet / n, 1 - 0.97 ** 10, 0.02, "wet");
+  near(wet / n, 0.15, 0.02, "wet");
 });
 
-test("Dewy doubles the Wet rate; Shimmering doubles Rainbow", () => {
+test("mutations roll per fruit: fruits of one harvest mutate independently", () => {
+  let mixed = 0;
+  for (let i = 0; i < 400; i++) {
+    const ms = harvest(plant(10), rev(`pf${i}`), { wet: true }, REG).fruits.map((f) => f.mutation);
+    if (new Set(ms).size > 1) mixed++;
+  }
+  near(mixed / 400, 1 - 0.85 ** 3 - 0.15 ** 3, 0.07, "some fruit wet, some not");
+});
+
+test("Dewy doubles Wet (30%); Shimmering doubles Rainbow per event", () => {
   const n = 4000;
   let wet = 0;
-  for (let i = 0; i < n; i++) if (harvest(plant(0, 0, ["dewy"]), rev(`dw${i}`), { wet: 10 }, REG).fruits[0].mutation === "wet") wet++;
-  near(wet / n, 1 - 0.94 ** 10, 0.02, "dewy wet");
+  for (let i = 0; i < n; i++) if (harvest(plant(0, 0, ["dewy"]), rev(`dw${i}`), { wet: true }, REG).fruits[0].mutation === "wet") wet++;
+  near(wet / n, 0.3, 0.02, "dewy wet");
   let rb = 0;
   for (let i = 0; i < n; i++) if (harvest(plant(0, 0, ["shimmering"]), rev(`sh${i}`), { rainbow: 2 }, REG).fruits[0].mutation === "rainbow") rb++;
   near(rb / n, 1 - 0.9 ** 2, 0.02, "shimmer rainbow");
 });
 
 test("when several mutations hit, the highest multiplier wins", () => {
-  const n = 1500;
-  let rainbow = 0;
-  for (let i = 0; i < n; i++) {
-    const m = harvest(plant(0), rev(`hm${i}`), { wet: 500, frozen: 500, golden: 500, starlit: 500, rainbow: 500 }, REG).fruits[0].mutation;
-    if (m === "rainbow") rainbow++;
+  const sure = { ...DEFAULT_PARAMS, mutationRatePpm: { wet: 1e6, frozen: 1e6, golden: 1e6, starlit: 1e6, rainbow: 1e6 } };
+  const all = { wet: true, frozen: true, golden: true, starlit: true };
+  for (let i = 0; i < 200; i++) {
+    assert.equal(harvest(plant(0), rev(`hm${i}`), { ...all, rainbow: 1 }, REG, sure).fruits[0].mutation, "rainbow");
+    assert.equal(harvest(plant(0), rev(`hn${i}`), all, REG, sure).fruits[0].mutation, "starlit");
+    assert.equal(harvest(plant(0), rev(`ho${i}`), { wet: true, frozen: true }, REG, sure).fruits[0].mutation, "frozen");
   }
-  assert.equal(rainbow, n, "all five hit with certainty, rainbow x25 is kept");
 });
 
 test("price = tierBase x quality x mutation x W/W0: spec examples without affixes", () => {
@@ -154,9 +181,9 @@ test("harvest cycles: none 1, Perennial 2, Evergreen 3, both 3", () => {
   assert.equal(harvest(plant(0, 0, ["perennial"]), rev(1), {}, REG).cycles, 2);
 });
 
-test("seed return: base line 100%, bred line 10%", () => {
-  for (let i = 0; i < 200; i++) assert.equal(harvest(plant(0), rev(`sb${i}`), {}, REG).seedReturned, true);
-  const bred = { lines: { ...REG.lines, "(apple+fig)": { ...line("apple"), id: "(apple+fig)", isBase: false, depth: 1 } } };
+test("seed return: starting (base) seeds never return a seed (they are not used up); bred plants 10% per harvest", () => {
+  for (let i = 0; i < 200; i++) assert.equal(harvest(plant(0), rev(`sb${i}`), {}, REG).seedReturned, false);
+  const bred = withBredLine("(apple+fig)");
   const z: Seed = { ...plant(0), line: "(apple+fig)", depth: 1 };
   const n = 4000;
   let back = 0;
@@ -164,10 +191,29 @@ test("seed return: base line 100%, bred line 10%", () => {
   near(back / n, 0.1, 0.02, "bred return");
 });
 
+test("harvests left: base unlimited; bred = cycles - harvestsUsed from the chain", () => {
+  const bred = withBredLine("(apple+fig)");
+  const bl = bred.lines["(apple+fig)"];
+  assert.equal(harvestsLeft(plant(0), line("apple")), Infinity);
+  assert.equal(harvestsLeft(plant(0), line("apple"), { ...DEFAULT_PARAMS, baseSeedsReusable: false }), 1);
+  const z: Seed = { ...plant(0, 0, ["evergreen"]), line: "(apple+fig)", depth: 1 };
+  assert.equal(harvestsLeft(z, bl), 3);
+  const chain = { rollId: 1n, harvestsUsed: 2, parentA: 0, parentB: 0, cloneOf: 0 };
+  assert.equal(harvestsLeft({ ...z, chain }, bl), 1);
+  assert.equal(harvestsLeft({ ...z, chain: { ...chain, harvestsUsed: 5 } }, bl), 0);
+});
+
+test("fruits name their line; trait order does not change the harvest", () => {
+  const a = harvest(plant(10, 3, ["dewy", "glossy"]), rev("ord"), { wet: true }, REG);
+  const b = harvest(plant(10, 3, ["glossy", "dewy"]), rev("ord"), { wet: true }, REG);
+  assert.deepEqual(a, b);
+  for (const f of a.fruits) assert.equal(f.line, "apple");
+});
+
 test("harvest is deterministic for one reveal and every fruit differs between reveals", () => {
-  const a = harvest(plant(10, 5), rev("det"), { wet: 3 }, REG);
-  assert.deepEqual(a, harvest(plant(10, 5), rev("det"), { wet: 3 }, REG));
-  assert.notDeepEqual(a.fruits, harvest(plant(10, 5), rev("det2"), { wet: 3 }, REG).fruits);
+  const a = harvest(plant(10, 5), rev("det"), { wet: true }, REG);
+  assert.deepEqual(a, harvest(plant(10, 5), rev("det"), { wet: true }, REG));
+  assert.notDeepEqual(a.fruits, harvest(plant(10, 5), rev("det2"), { wet: true }, REG).fruits);
   assert.equal(a.fruits.length, 3);
 });
 
