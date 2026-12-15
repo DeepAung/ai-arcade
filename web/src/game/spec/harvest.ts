@@ -1,5 +1,5 @@
 // Block 2: harvest. One reveal `r` per harvest drives every fruit (see rng.ts for salts).
-// Today's slice leaves out: affixes, buffs, the golden harvest window, prices ceiling.
+// Today's slice leaves out: affixes, buffs, the golden harvest window. Sell rules live in economy.ts.
 
 import { DEFAULT_PARAMS, type Params } from "./config.ts";
 import { MUTATIONS, QUALITIES, TIERS, TRAIT_MAP } from "./data.ts";
@@ -60,7 +60,8 @@ function rollMutation(r: bigint, fruit: number, seed: Seed, weather: WeatherHour
 }
 
 /**
- * Price in coins = tierBase x qualityMult x mutationMult x W / W0 (rounded to the nearest coin).
+ * Price in coins = tierBase x qualityMult x mutationMult x min(W / W0, 1.5) (rounded to the nearest coin).
+ * The weight factor is capped (params.weightPriceCapPct); records and the Codex still use the real weight.
  * W0 is the line's own base weight, so a heavy line does not pay more just for being heavy.
  */
 export function fruitPrice(
@@ -72,7 +73,8 @@ export function fruitPrice(
   params: Params = DEFAULT_PARAMS,
 ): number {
   const mult = mutation < 0 ? 1 : MUTATIONS[mutation].multiplier;
-  return roundDiv(params.tierBasePrices[tier] * QUALITIES[quality].priceTenths * mult * weightG, 10 * w0g);
+  const pricedW = Math.min(weightG, floorDiv(w0g * params.weightPriceCapPct, 100));
+  return roundDiv(params.tierBasePrices[tier] * QUALITIES[quality].priceTenths * mult * pricedW, 10 * w0g);
 }
 
 /**
