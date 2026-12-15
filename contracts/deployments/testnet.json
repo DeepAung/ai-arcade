@@ -2,11 +2,11 @@
   "network": "kubTestnet",
   "chainId": 25925,
   "deployer": "0xeEb11bCa148FE38f626DB111b2E2d5dbfeFEeB10",
-  "deployedAt": "2026-12-15T07:07:08.065Z",
+  "deployedAt": "2026-12-15T07:48:05.690Z",
   "contracts": {
-    "MockUSDT": "0xaB7Ef3950C438Aab6e669B571b28a58cc243e597",
-    "GroveToken": "0x54bDF8E869CCBe11c61dAaDED9E515e18027C707",
-    "PixelGroveNFT": "0x2Eb25048098e939A8fF89fa958C21B4b23c0108D",
-    "PixelGroveGame": "0xF2C11Ff6A258311Ac73Ca1c61015f0757BDaDDf2"
+    "MockUSDT": "0x56d4227BbF058406BeB84e7DFbc5C833c26695f1",
+    "GroveToken": "0x66f242b4A184E7E23a1a8375D4E6714b2d497308",
+    "PixelGroveNFT": "0x375Da120dB36E59Ef38D93de2d99788255022A4e",
+    "PixelGroveGame": "0x275bcc795BFa70143D629e13e1A26b0FD4fc2110"
   }
 }
