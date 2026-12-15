@@ -6,7 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {EntropyLib} from "./entropy/EntropyLib.sol";
 import {MAX_CYCLES, PixelGroveNFT} from "./PixelGroveNFT.sol";
 
-/// @title PixelGroveGameBase — Pixel Grove Block 1-2 (spec rev 2): roll on chain, compute fruit in the browser
+/// @title PixelGroveGameBase — Pixel Grove Block 1-2 (docs/PIXEL_GROVE_REQUIREMENTS.md): roll on chain, compute fruit in the browser
 /// @notice One Durian Entropy roll per breed and per harvest. The chain stores the 256-bit rng per roll id and
 ///         emits it. A breed roll settles on chain: the child's line, the line registry (a new line's locked
 ///         looks, centre genes, signature traits), and the child's numeric genes and traits. A harvest roll is
@@ -44,9 +44,10 @@ abstract contract PixelGroveGameBase {
         uint8 sig1;          // signature trait ids 1..22; sig2 = 0 when both draws gave the same trait
         uint8 sig2;
         uint16 w0g;          // base fruit weight, grams
-        uint8 part;          // signature visual part 0..15
-        address discoverer;
+        uint8 part;          // signature visual part 0..7, a hash of the parent pair (unused on base lines)
+        address discoverer;  // First Finder: reserved at the breed
         uint64 discoveredAt;
+        bool finderConfirmed; // confirmed by the First Finder's first harvest of the line
         string name;
     }
     uint16 public constant BASE_LINE_COUNT = 8;
@@ -54,6 +55,8 @@ abstract contract PixelGroveGameBase {
 
     Line[] public lines;                        // index 0 is unused
     mapping(uint32 => uint16) public recipe;    // (min parent line << 16 | max parent line) => line id
+    /// @notice Players who bred a line from its recipe before the First Finder confirmed it.
+    mapping(uint16 => mapping(address => bool)) public coDiscoverer;
 
     // Breeding rules shared with web/src/game/spec (rng.ts salts, config.ts numbers)
     uint256 public constant MUTATION_PERMILLE = 10;        // per allele received when a new line is created
@@ -106,7 +109,6 @@ abstract contract PixelGroveGameBase {
     uint256 private constant S_LINE_SIG_A = 2 << 24;
     uint256 private constant S_LINE_SIG_B = (2 << 24) | (1 << 16);
     uint256 private constant S_LINE_W0 = 3 << 24;
-    uint256 private constant S_LINE_PART = 4 << 24;
     uint256 private constant S_ALLELE = 5 << 24; // | locus << 16 | (2 * side or 2..5) << 8
     uint256 private constant S_GENE = 6 << 24; // | i << 16, i = 0 V, 1 B, 2 L
     uint256 private constant S_TRAIT_INH = 7 << 24; // | parent << 16 | slot << 8
@@ -127,6 +129,8 @@ abstract contract PixelGroveGameBase {
     );
     event PodResolved(uint256 indexed rollId, address indexed player, uint256 indexed tokenId, uint16 line, uint256 rng);
     event LineDiscovered(uint16 indexed lineId, uint16 parentA, uint16 parentB, address indexed discoverer, uint256 rollId);
+    event FirstFinderConfirmed(uint16 indexed lineId, address indexed finder);
+    event CoDiscovered(uint16 indexed lineId, address indexed player);
     event LineNamed(uint16 indexed lineId, address indexed by, string name);
 
     constructor(address groveNft_, address usdt_, address treasury_) {
@@ -137,13 +141,13 @@ abstract contract PixelGroveGameBase {
         lines.push(); // line id 0 is unused
         // name, V, B, L, h2 (permille), signature trait 1, signature trait 2, locked allele pairs (see data.ts)
         _baseLine("Apple", 5, 5, 5, 700, 1, 5, 0xA150); // Glossy, Twin fruit; Round/Droop Leaf/Purple Round Round Red Red Plain Plain
-        _baseLine("Pear", 4, 7, 4, 600, 6, 11, 0x70B3112222); // Big leaves, Perennial
-        _baseLine("Plum", 5, 4, 6, 400, 15, 16, 0x1188500055); // Weeping, Dewy
-        _baseLine("Pine Berry", 7, 4, 4, 500, 4, 10, 0x2277338473); // Mossy, Thick trunk
-        _baseLine("Fig", 3, 7, 5, 600, 2, 18, 0x439911A344); // Freckled, Evergreen
-        _baseLine("Lemon", 7, 5, 3, 700, 8, 3, 0x70B2221166); // Striped fruit, Curly
+        _baseLine("Pear", 4, 7, 4, 600, 6, 11, 0x70A3112222); // Big leaves, Perennial
+        _baseLine("Plum", 5, 4, 6, 400, 15, 16, 0x1177500055); // Weeping, Dewy
+        _baseLine("Pine Berry", 7, 4, 4, 500, 4, 10, 0x2266338473); // Mossy, Thick trunk
+        _baseLine("Fig", 3, 7, 5, 600, 2, 18, 0x438811A344); // Freckled, Evergreen
+        _baseLine("Lemon", 7, 5, 3, 700, 8, 3, 0x70A2221166); // Striped fruit, Curly
         _baseLine("Peach", 4, 5, 6, 500, 17, 14, 0x4044501151); // Blossoming, Heart fruit
-        _baseLine("Moon Lychee", 3, 3, 9, 300, 20, 12, 0x55AA338872); // Glowing fruit, Variegated
+        _baseLine("Moon Lychee", 3, 3, 9, 300, 20, 12, 0x5599338872); // Glowing fruit, Variegated
     }
 
     // Subclass provides randomness backend (TestnetRandomness on testnet, Durian EntropyConsumerV21 on mainnet)
@@ -176,6 +180,7 @@ abstract contract PixelGroveGameBase {
             part: 0,
             discoverer: address(0),
             discoveredAt: 0,
+            finderConfirmed: false,
             name: name
         }));
     }
@@ -532,6 +537,7 @@ abstract contract PixelGroveGameBase {
             uint16 existing = recipe[pairKey(r.lineA, r.lineB)];
             if (existing != 0) {
                 lineId = existing;
+                _markCoDiscoverer(existing, r.player);
             } else {
                 known = false;
                 if (_pick(rng, S_LINE, 1000) < P_DISC_PERMILLE) lineId = _createLine(r, id, rng);
@@ -551,6 +557,13 @@ abstract contract PixelGroveGameBase {
         uint256 tokenId = groveNft.mintSeed(r.player, child);
         rollResultTokenId[id] = tokenId;
         emit BreedResolved(id, r.player, tokenId, lineId, known, rng);
+    }
+
+    function _markCoDiscoverer(uint16 lineId, address player) private {
+        Line storage line = lines[lineId];
+        if (line.finderConfirmed || line.discoverer == player || coDiscoverer[lineId][player]) return;
+        coDiscoverer[lineId][player] = true;
+        emit CoDiscovered(lineId, player);
     }
 
     function _createLine(PendingRoll storage r, uint256 id, uint256 rng) private returns (uint16 lineId) {
@@ -573,11 +586,11 @@ abstract contract PixelGroveGameBase {
         nl.muV = (r.vA + r.vB + 1) / 2; // rounded mean of the real parent genes: the players' selection is locked in
         nl.muB = (r.bA + r.bB + 1) / 2;
         nl.muL = (r.lA + r.lB + 1) / 2;
-        nl.h2 = (la.h2 + lb.h2) / 2;
+        nl.h2 = (la.h2 + lb.h2 + 10) / 20 * 10; // parents' mean, rounded to 2 decimals
         nl.sig1 = sigA;
         nl.sig2 = sigA == sigB ? 0 : sigB;
         nl.w0g = w0g;
-        nl.part = uint8(_pick(rng, S_LINE_PART, 16));
+        nl.part = uint8(uint256(keccak256(abi.encode(pairKey(lo, hi)))) % 8);
         nl.discoverer = r.player;
         nl.discoveredAt = uint64(block.timestamp);
         recipe[pairKey(lo, hi)] = lineId;
@@ -702,6 +715,12 @@ abstract contract PixelGroveGameBase {
                 seedReturned = uint32(groveNft.mintSeed(r.player, plant));
             }
             groveNft.recordHarvest(r.seedId, _cycles(plant.trait1, plant.trait2));
+
+            Line storage line = lines[plant.line];
+            if (line.discoverer == r.player && !line.finderConfirmed) {
+                line.finderConfirmed = true;
+                emit FirstFinderConfirmed(plant.line, r.player);
+            }
         }
         emit HarvestResolved(id, r.player, r.seedId, seedReturned, rng);
     }

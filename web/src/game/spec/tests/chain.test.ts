@@ -25,13 +25,13 @@ import { rev } from "./helpers.ts";
 // Base lines as the contract constructor sets them: _baseLine(name, muV, muB, muL, h2, sig1, sig2, genotype).
 const CHAIN_BASE: readonly [string, number, number, number, number, number, number, bigint][] = [
   ["Apple", 5, 5, 5, 700, 1, 5, 0xa150n],
-  ["Pear", 4, 7, 4, 600, 6, 11, 0x70b3112222n],
-  ["Plum", 5, 4, 6, 400, 15, 16, 0x1188500055n],
-  ["Pine Berry", 7, 4, 4, 500, 4, 10, 0x2277338473n],
-  ["Fig", 3, 7, 5, 600, 2, 18, 0x439911a344n],
-  ["Lemon", 7, 5, 3, 700, 8, 3, 0x70b2221166n],
+  ["Pear", 4, 7, 4, 600, 6, 11, 0x70a3112222n],
+  ["Plum", 5, 4, 6, 400, 15, 16, 0x1177500055n],
+  ["Pine Berry", 7, 4, 4, 500, 4, 10, 0x2266338473n],
+  ["Fig", 3, 7, 5, 600, 2, 18, 0x438811a344n],
+  ["Lemon", 7, 5, 3, 700, 8, 3, 0x70a2221166n],
   ["Peach", 4, 5, 6, 500, 17, 14, 0x4044501151n],
-  ["Moon Lychee", 3, 3, 9, 300, 20, 12, 0x55aa338872n],
+  ["Moon Lychee", 3, 3, 9, 300, 20, 12, 0x5599338872n],
 ];
 
 const chainBase = (i: number): ChainLine => {
@@ -54,6 +54,7 @@ test("the contract's base lines decode to exactly our base lines (looks, stats, 
     assert.equal(got.w0g, want.w0g);
     assert.equal(got.soil, want.soil);
     assert.equal(got.discoverer, undefined);
+    assert.equal(got.signaturePart, null);
     assert.equal(encodeGenotype(want.alleles), CHAIN_BASE[i][7], `${want.id} encodes back`);
   });
 });
@@ -124,6 +125,8 @@ test("lineFromChain builds a bred line: parent slugs, depth, packed looks, disco
   assert.equal(l.chainId, 9);
   assert.equal(l.discoverer, bredStruct.discoverer);
   assert.equal(l.discoveredAt, 1765785600);
+  assert.equal(l.finderConfirmed, undefined);
+  assert.equal(lineFromChain(9, { ...bredStruct, finderConfirmed: true }).finderConfirmed, true);
   assert.equal(lineFromChain(9, { ...bredStruct, sig2: 0n }).signatureTraits.length, 1);
   assert.equal(lineFromChain(9, { ...bredStruct, name: "Dusk Apple" }).name, "Dusk Apple");
 });

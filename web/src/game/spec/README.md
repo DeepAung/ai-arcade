@@ -1,7 +1,7 @@
 # Pixel Grove spec logic (`web/src/game/spec/`)
 
-Pure TypeScript for Pixel Grove spec **rev 2** (`docs/Pixel_Grove___Block_12__2.md`): breeding, grow time, harvest,
-prices. No React, no network. "Roll on chain, compute in browser": the contract stores one 256-bit `rng` per roll
+Pure TypeScript for Blocks 1-2 of `docs/PIXEL_GROVE_REQUIREMENTS.md` (the single source of truth; it replaces
+`docs/Pixel_Grove___Block_12__2.md`): breeding, grow time, harvest, prices. No React, no network. "Roll on chain, compute in browser": the contract stores one 256-bit `rng` per roll
 (`rngOf(rollId)`) and settles the breed verdict; this module recomputes everything else from that number, so
 anyone can check it.
 
@@ -20,8 +20,8 @@ chain: nft.getSeed(id) ─► seedFromChain(s, registry) (a plant = line + V/B/L
 
 breed(a, b, rngOf(roll), registry, params, { line, known })  ─► { child, outcome, newLine }
       └─ verdict from BreedResolved: the chain decides known/new; the module never re-derives it
-plant ─► growSeconds(seed, growRng(rngOf(seed.rollId), cycle), demoSpeed)
-ripe  ─► harvest(seed, rngOf(harvestRoll), weatherNow, registry) ─► fruits (+ seedReturned for bred plants)
+plant ─► growSeconds(seed, rngOf(seed.rollId), demoSpeed, buffs)
+ripe  ─► harvest(seed, rngOf(harvestRoll), weatherNow, registry, { buffs, late }) ─► fruits (+ seedReturned for bred plants)
 draw  ─► expressSeed(seed, registry) = expressLine(line)
 ```
 
@@ -29,12 +29,13 @@ draw  ─► expressSeed(seed, registry) = expressLine(line)
 
 | Type | What it is |
 | --- | --- |
-| `LineDef` | A line: `id`, `name`, `isBase`, `depth`, `parents` (sorted), `alleles` (5 pairs: the line's looks), `mu`, `h2` (permille), `signatureTraits`, `w0g`, `signaturePart`, `chainId`, `discoverer`. |
+| `LineDef` | A line: `id`, `name`, `isBase`, `depth`, `parents` (sorted), `alleles` (5 pairs: the line's looks), `mu`, `h2` (permille), `signatureTraits`, `w0g`, `signaturePart` (index into `SIGNATURE_PARTS`, null on base lines), `chainId`, `discoverer`, `finderConfirmed`. |
 | `Seed` | A seed and a plant (same thing): `{ line, depth, parents, genes: {V,B,L}, traits, starter?, chain? }`. No alleles: looks come from the line. `traits` keep the chain slot order (trait1, trait2). `starter` is true only for a starting seed. |
 | `Registry` | `{ lines }`: base lines plus every discovered line. `baseRegistry()` or `registryFromChain(...)`. Never mutate it. |
 | `BreedVerdict` | `{ line, known }` from the chain's `BreedResolved` event (`line` as a registry id, see `chainLineKey`). |
 | `HarvestWeather` | Weather active at harvest: `{ wet, frozen, golden, starlit }` booleans, plus `rainbow` = rainbow events seen while growing. |
-| `Fruit` | `{ line, tier, quality, weightG, mutation, price }`. |
+| `HarvestCare` | `{ buffs, late }`: the buffs on the plant, and whether it is picked after the best window. |
+| `Fruit` | `{ line, tier, quality, weightG, mutation, affixes, price }`. |
 | `HarvestResult` | `{ fruits, seedReturned, cycles }`. |
 
 ## Functions
@@ -63,28 +64,36 @@ never used up (`baseSeedsReusable`, `isSeedConsumed(seed)`). Every other seed is
 again and has normal harvest cycles, also when it falls back to a base line. On chain a starting seed is a seed whose
 two parent ids are 0; `seedFromChain` sets `starter` from that, so always build plants with it.
 
-**Grow time** in seconds; every harvest cycle has its own countdown.
+**Grow time** in seconds; every round of a plant takes the same T.
 ```ts
-import { growSeconds, growRng, getInitialDemoSpeed, getDemoSpeed } from "@/game/spec";
+import { growSeconds, harvestWindowSeconds, getInitialDemoSpeed, getDemoSpeed } from "@/game/spec";
 const [speed, setSpeed] = useState(getInitialDemoSpeed); // render-safe (env only)
 useEffect(() => setSpeed(getDemoSpeed()), []);           // ?demo=N read after mount: no hydration mismatch
-const seconds = growSeconds(plant, growRng(rngOfSeedRoll, plant.chain?.harvestsUsed ?? 0), speed);
+const seconds = growSeconds(plant, rngOfSeedRoll, speed, ["growth_tonic"]);
+const best = harvestWindowSeconds(seconds);             // max(20% of T, 180 min); later = quality -1
 ```
 
-**Harvest** one cycle (1, Perennial 2, Evergreen 3; `harvestsLeft(plant)`; plants from starting seeds: unlimited).
+**Harvest** one cycle (1, Perennial 2, Evergreen 3). Then the pot is empty; a starting seed is still in the bag to
+plant again (`harvestsLeft(seed)` is the chain's view of the seed: unlimited for starting seeds).
 ```ts
 import { harvest } from "@/game/spec";
-const { fruits, seedReturned } = harvest(plant, rng, { wet: true, rainbow: 1 }, registry);
+const { fruits, seedReturned } = harvest(plant, rng, { wet: true, rainbow: 1 }, registry, { buffs: ["bloom_feed"], late: false });
 ```
 Mutations roll **per fruit at harvest** from the weather active then: Wet 15% (x2), Frozen 10% (x3), Golden 5% (x5),
 Starlit 3% (x10); Rainbow 5% per rainbow event seen while growing (x25). A boosting trait (Dewy, Crystal veins,
 Glowing fruit, Shimmering) doubles its chance. Several hits: the highest multiplier wins. Any plant that is not from a
 starting seed returns a seed 10% per harvest.
 
+**Affixes** (`rollAffixes`): 25% per trait per fruit (35% with Lucky Charm). A complete trait pair (`COMBOS`) first has a
+10% chance of its pair affix, which replaces both single ones. The 2 highest are kept, total bonus at most +150%.
+
+**Buffs** (`BUFFS`): Growth Tonic (T x0.8), Bloom Feed (+1 fruit), Rich Compost (+10% quality step), Lucky Charm. They go
+on a plant when it is planted and last until the pot is empty. The chain does not know them.
+
 **Looks and Codex**: `expressLine(line)` / `expressSeed(seed, registry)` (5 `Look`s: tree, leaf, fruitShape,
 fruitColor, pattern), `lookName`, `lookCode(line)`. `cultivarCode(seed)` = `line|sorted traits`. The Codex counts lines.
 
-**Prices**: `fruitPrice`, `sellOptions`, `auctionSettlement`, `seedPrice` (`economy.ts`: weight factor cap x1.5, merchant cap 16,000,
+**Prices**: `fruitPrice`, `sellOptions`, `auctionSettlement`, `seedPrice` (`economy.ts`: merchant cap 16,000,
 Codex trophy, auction fee).
 
 **Goals: daily order board** (off chain, same board for everyone each day)
@@ -120,14 +129,17 @@ lines only), `newTraitPermille` 30, `rarityWeights` 60/30/9/1 (draw max = their 
    order. Full canonical draws would need a contract change; the rng is unknown when calling, so order is no exploit.
 2. **Discovery mutation** is 1% per allele (as the contract), not per locus.
 3. **Rainbow** is rolled per fruit like the other mutations (spec property table); `rainbow` counts events.
-4. **Plants from starting seeds** never record `harvestsUsed` on chain, so their grow cycle is always 0.
+4. **First Finder** is reserved at the breed and confirmed by the finder's first harvest of the line. On chain, players
+   who get the line from its recipe before that are co-discoverers (`coDiscoverer`).
 5. **Codex trophy** is once per fruit claim today; `TODO(spec)` in `economy.ts` if it should be once per LINE.
 6. **Demo speed** divides the time (min 1 second); `?demo=N` beats `NEXT_PUBLIC_DEMO_SPEED`.
 7. **Allele order** inside a locus is D, I, R; the lower index wins ties and is the main colour in two-tone.
 8. **Starting seed is a property of the seed, never of its line** (team decision 15 Dec; spec rev 2 "bred seeds are
    used up"). A fallback child on a base line is used up, has normal cycles and the 10% seed return. The contract
    marks a starting seed by its two parent ids being 0; this module by `starter`.
-9. **Left out today**: the harvest sweet-spot window, the AI image pipeline, affixes, buffs.
+9. **Late harvest** lowers quality after the L and Rich Compost step. The 180 minute floor is real time, also with `?demo=N`.
+10. **Not built**: the AI image pipeline (model is [OPEN]), and Blocks 3-4 except `goals.ts` and the sell rules. The
+    showcase NFT caps are in `config.ts` for whoever builds minting.
 
 ## Porting / chain parity
 

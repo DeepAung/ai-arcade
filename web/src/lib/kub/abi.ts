@@ -23,7 +23,7 @@ export const GAME_ABI = [
   // Views
   "function randomnessFee() view returns (uint256)",
   "function lineCount() view returns (uint256)",
-  "function lines(uint256 lineId) view returns (uint16 parentA, uint16 parentB, uint8 depth, uint64 genotype, uint8 muV, uint8 muB, uint8 muL, uint16 h2, uint8 sig1, uint8 sig2, uint16 w0g, uint8 part, address discoverer, uint64 discoveredAt, string name)",
+  "function lines(uint256 lineId) view returns (uint16 parentA, uint16 parentB, uint8 depth, uint64 genotype, uint8 muV, uint8 muB, uint8 muL, uint16 h2, uint8 sig1, uint8 sig2, uint16 w0g, uint8 part, address discoverer, uint64 discoveredAt, bool finderConfirmed, string name)",
   "function pairLine(uint16 a, uint16 b) view returns (uint16)",
   "function nameTaken(string name) view returns (bool)",
   "function harvestPending(uint256 seedId) view returns (bool)",

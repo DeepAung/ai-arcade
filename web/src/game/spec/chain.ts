@@ -1,5 +1,5 @@
 // Chain adapters (contract interface rev 2). Build Registry lines and plants straight from the contract views:
-//   game.lines(lineId) -> (parentA, parentB, depth, genotype, muV, muB, muL, h2, sig1, sig2, w0g, part, discoverer, discoveredAt, name)
+//   game.lines(lineId) -> (parentA, parentB, depth, genotype, muV, muB, muL, h2, sig1, sig2, w0g, part, discoverer, discoveredAt, finderConfirmed, name)
 //   nft.getSeed(tokenId) -> (line, v, b, l, trait1, trait2, harvestsUsed, parentA, parentB, cloneOf, rollId, breeder)
 // Pass the ethers Result as is (named fields work) or a plain object with those names. Numbers may be bigint,
 // number or decimal string.
@@ -24,6 +24,7 @@ export interface ChainLine {
   part: ChainNum;
   discoverer?: string;
   discoveredAt?: ChainNum;
+  finderConfirmed?: boolean;
   name?: string;
 }
 
@@ -122,12 +123,13 @@ export function lineFromChain(lineId: ChainNum, s: ChainLine): LineDef {
     h2: num(s.h2),
     signatureTraits: sigs,
     w0g: num(s.w0g),
-    signaturePart: num(s.part),
+    signaturePart: depth === 0 ? null : num(s.part),
     chainId: num(lineId),
   };
   if (base?.soil) line.soil = base.soil;
   if (s.discoverer && s.discoverer !== ZERO_ADDRESS) line.discoverer = s.discoverer;
   if (s.discoveredAt !== undefined && num(s.discoveredAt) > 0) line.discoveredAt = num(s.discoveredAt);
+  if (s.finderConfirmed) line.finderConfirmed = true;
   return line;
 }
 

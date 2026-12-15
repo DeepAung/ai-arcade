@@ -1,25 +1,25 @@
-// Block 2: harvest (spec rev 2). One reveal `r` per harvest (HarvestResolved.rng) drives every fruit (rng.ts salts).
+// Block 2: harvest (docs/PIXEL_GROVE_REQUIREMENTS.md, section 3). One reveal `r` per harvest (HarvestResolved.rng) drives every fruit (rng.ts salts).
 // Mutations roll per fruit AT HARVEST from the weather active then; Rainbow comes from rainbow events seen while
-// growing. Today's slice leaves out: affixes, buffs, the harvest sweet-spot window. Sell rules live in economy.ts.
+// growing. Buffs and a late harvest come in as HarvestCare. Sell rules live in economy.ts.
 
 import { isSeedConsumed } from "./breeding.ts";
 import { DEFAULT_PARAMS, type Params } from "./config.ts";
-import { MUTATIONS, QUALITIES, TIERS, TRAIT_MAP } from "./data.ts";
+import { COMBOS, MUTATIONS, QUALITIES, TIERS, TRAITS, TRAIT_MAP } from "./data.ts";
 import { D, FP, floorDiv, logNormalFp, pickN, roundDiv, salt } from "./rng.ts";
-import type { Fruit, HarvestResult, HarvestWeather, MutationId, Registry, Seed } from "./types.ts";
+import type { BuffId, Fruit, HarvestCare, HarvestResult, HarvestWeather, MutationId, Registry, Seed } from "./types.ts";
 
 /** Harvest cycles: none = 1, Perennial = 2, Evergreen = 3 (the highest wins, so both = 3). */
 export function harvestCycles(traits: readonly string[]): number {
   return traits.reduce((best, id) => Math.max(best, TRAIT_MAP[id]?.cycles ?? 1), 1);
 }
 
-/** Fruit per cycle: 1 + floor(B / 5). */
-export function fruitCount(B: number, params: Params = DEFAULT_PARAMS): number {
-  return 1 + Math.floor(B / params.fruitPerB);
+/** Fruit per cycle: 1 + floor(B / 5), +1 with Bloom Feed. */
+export function fruitCount(B: number, buffs: readonly BuffId[] = [], params: Params = DEFAULT_PARAMS): number {
+  return 1 + Math.floor(B / params.fruitPerB) + (buffs.includes("bloom_feed") ? 1 : 0);
 }
 
 /**
- * Harvests left for a plant: starting seeds are never used up (Infinity, like the chain); every bred plant has
+ * Harvests left for a SEED on chain: starting seeds are never used up (Infinity); every bred plant has
  * cycles - harvestsUsed (harvestsUsed from the chain, 0 if unknown), also on a base line.
  */
 export function harvestsLeft(plant: Seed, params: Params = DEFAULT_PARAMS): number {
@@ -42,7 +42,7 @@ export function rollTier(r: bigint, fruit: number, params: Params): number {
   return t;
 }
 
-export function rollQuality(r: bigint, fruit: number, L: number, params: Params): number {
+export function rollQuality(r: bigint, fruit: number, L: number, params: Params, { buffs = [], late = false }: HarvestCare = {}): number {
   const roll = pickN(r, salt(D.FRUIT_QUAL, fruit, 0), 100);
   let acc = 0;
   let level = QUALITIES.length - 1;
@@ -53,9 +53,9 @@ export function rollQuality(r: bigint, fruit: number, L: number, params: Params)
       break;
     }
   }
-  const chance = Math.min(100, L * params.qualityStepPctPerL);
+  const chance = Math.min(100, L * params.qualityStepPctPerL + (buffs.includes("rich_compost") ? params.richCompostPct : 0));
   if (pickN(r, salt(D.FRUIT_QUAL, fruit, 1), 100) < chance) level = Math.min(QUALITIES.length - 1, level + 1);
-  return level;
+  return late ? Math.max(0, level - 1) : level;
 }
 
 /**
@@ -86,8 +86,29 @@ function rollMutation(r: bigint, fruit: number, seed: Seed, weather: HarvestWeat
 }
 
 /**
- * Price in coins = tierBase x qualityMult x mutationMult x min(W / W0, 1.5) (rounded to the nearest coin).
- * The weight factor is capped (params.weightPriceCapPct); records and the Codex still use the real weight.
+ * Affixes of one fruit. A complete trait pair rolls its combo first; traits a combo used do not roll again. Every
+ * other trait rolls its own affix. The highest bonuses are kept. Salted by trait, so trait order does not matter.
+ */
+export function rollAffixes(r: bigint, fruit: number, traits: readonly string[], params: Params = DEFAULT_PARAMS, buffs: readonly BuffId[] = []): { names: string[]; bonusPct: number } {
+  const got: { affix: string; affixPct: number }[] = [];
+  const used = new Set<string>();
+  COMBOS.forEach((c, i) => {
+    if (c.traits.some((id) => used.has(id) || !traits.includes(id))) return;
+    if (pickN(r, salt(D.FRUIT_AFFIX, fruit, 32 + i), 100) >= params.comboPct) return;
+    got.push(c);
+    c.traits.forEach((id) => used.add(id));
+  });
+  const chance = buffs.includes("lucky_charm") ? params.luckyCharmAffixPct : params.affixPct;
+  TRAITS.forEach((t, i) => {
+    if (!traits.includes(t.id) || used.has(t.id)) return;
+    if (pickN(r, salt(D.FRUIT_AFFIX, fruit, i), 100) < chance) got.push(t);
+  });
+  const kept = got.sort((x, y) => y.affixPct - x.affixPct).slice(0, params.maxAffixes);
+  return { names: kept.map((x) => x.affix), bonusPct: Math.min(params.affixCapPct, kept.reduce((s, x) => s + x.affixPct, 0)) };
+}
+
+/**
+ * Price in coins = tierBase x qualityMult x mutationMult x (W / W0) x (1 + affix bonus), rounded to the nearest coin.
  * W0 is the line's own base weight, so a heavy line does not pay more just for being heavy.
  */
 export function fruitPrice(
@@ -96,44 +117,46 @@ export function fruitPrice(
   mutation: number,
   weightG: number,
   w0g: number,
+  affixBonusPct = 0,
   params: Params = DEFAULT_PARAMS,
 ): number {
   const mult = mutation < 0 ? 1 : MUTATIONS[mutation].multiplier;
   const base = params.tierBasePrices[tier] * QUALITIES[quality].priceTenths * mult;
-  // Exact cap: compare W*100 with W0*cap% so odd W0 values still cap at exactly x1.5.
-  if (weightG * 100 > w0g * params.weightPriceCapPct) return roundDiv(base * params.weightPriceCapPct, 10 * 100);
-  return roundDiv(base * weightG, 10 * w0g);
+  return roundDiv(base * weightG * (100 + affixBonusPct), 10 * w0g * 100);
 }
 
 /**
  * Harvests one cycle with one reveal (HarvestResolved.rng). `weather` = what is active at harvest, plus rainbow
- * events seen while growing. Fruit count 1 + floor(B/5); each fruit rolls tier, quality, weight and mutation
- * independently. When several mutations hit, the highest multiplier wins.
+ * events seen while growing; `care` = the plant's buffs and whether it is picked late (quality -1). Each fruit rolls
+ * tier, quality, weight, mutation and affixes independently. When several mutations hit, the highest multiplier wins.
  */
 export function harvest(
   plant: Seed,
   r: bigint,
   weather: HarvestWeather,
   registry: Registry,
+  care: HarvestCare = {},
   params: Params = DEFAULT_PARAMS,
 ): HarvestResult {
   const line = registry.lines[plant.line];
   if (!line) throw new Error(`line ${plant.line} missing from registry`);
   const fruits: Fruit[] = [];
-  const count = fruitCount(plant.genes.B, params);
+  const count = fruitCount(plant.genes.B, care.buffs, params);
   for (let i = 0; i < count; i++) {
     const tier = rollTier(r, i, params);
-    const quality = rollQuality(r, i, plant.genes.L, params);
+    const quality = rollQuality(r, i, plant.genes.L, params, care);
     const ln = logNormalFp(r, salt(D.FRUIT_WEIGHT, i), params.weightSigmaPpm);
     const weightG = floorDiv(line.w0g * (100 + params.weightPctPerB * plant.genes.B) * ln, 100 * FP);
     const mut = rollMutation(r, i, plant, weather, params);
+    const affixes = rollAffixes(r, i, plant.traits, params, care.buffs);
     fruits.push({
       line: plant.line,
       tier: TIERS[tier].id,
       quality: QUALITIES[quality].id,
       weightG,
       mutation: mut < 0 ? null : (MUTATIONS[mut].id as MutationId),
-      price: fruitPrice(tier, quality, mut, weightG, line.w0g, params),
+      affixes: affixes.names,
+      price: fruitPrice(tier, quality, mut, weightG, line.w0g, affixes.bonusPct, params),
     });
   }
   // Mirrors the chain: only a plant that can be used up (not a starting seed) returns a seed, one draw per cycle.

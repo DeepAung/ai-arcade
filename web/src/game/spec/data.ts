@@ -1,4 +1,4 @@
-// Spec tables, copied from docs/Pixel_Grove___Block_12__2.md (rev 2). Order inside a locus = dominance order
+// Spec tables, copied from docs/PIXEL_GROVE_REQUIREMENTS.md (sections 2-3, LOCKED). Order inside a locus = dominance order
 // (D first, then I, then R); inside the same level, spec table order. Do not reorder: allele numbers are
 // indices into these lists and become the on-chain encoding.
 
@@ -79,12 +79,12 @@ export const LOCI: readonly LocusDef[] = [
       a("lime", "Lime", "I"),
       a("pink", "Pink", "I"),
       a("coral", "Coral", "I"),
-      a("teal", "Teal", "R"),
       a("blue", "Blue", "R"),
       a("purple", "Purple", "R"),
       a("black", "Black", "R"),
       a("white_pearl", "White pearl", "R"),
       a("gold", "Gold", "R"),
+      a("teal", "Teal", "R"),
     ],
   },
   {
@@ -122,36 +122,50 @@ const t = (
   name: string,
   rarity: Rarity,
   affix: string,
+  affixPct: number,
   extra: { cycles?: number; mutationBoost?: MutationId } = {},
-): TraitDef => ({ id, name, rarity, affix, ...extra });
+): TraitDef => ({ id, name, rarity, affix, affixPct, ...extra });
 
 export const TRAITS: readonly TraitDef[] = [
-  t("glossy", "Glossy", "common", "Shiny"),
-  t("freckled", "Freckled", "common", "Speckled"),
-  t("curly", "Curly", "common", "Curled stem"),
-  t("mossy", "Mossy", "common", "Earthy"),
-  t("twin_fruit", "Twin fruit", "common", "Twin"),
-  t("big_leaves", "Big leaves", "common", "Shaded"),
-  t("pale_bark", "Pale bark", "common", "Pale"),
-  t("striped_fruit", "Striped fruit", "common", "Striped"),
-  t("tiny_fruit", "Tiny fruit", "common", "Mini"),
-  t("thick_trunk", "Thick trunk", "common", "Sturdy"),
-  t("perennial", "Perennial", "common", "Seasoned", { cycles: 2 }),
-  t("variegated", "Variegated", "rare", "Marbled"),
-  t("twisted", "Twisted", "rare", "Spiral"),
-  t("heart_fruit", "Heart fruit", "rare", "Heart-shaped"),
-  t("weeping", "Weeping", "rare", "Teardrop"),
-  t("dewy", "Dewy", "rare", "Juicy", { mutationBoost: "wet" }),
-  t("blossoming", "Blossoming", "rare", "Fragrant"),
-  t("evergreen", "Evergreen", "rare", "Evergreen", { cycles: 3 }),
-  t("albino", "Albino", "epic", "Pure white"),
-  t("glowing_fruit", "Glowing fruit", "epic", "Glowing", { mutationBoost: "starlit" }),
-  t("crystal_veins", "Crystal veins", "epic", "Crystalline", { mutationBoost: "frozen" }),
-  t("shimmering", "Shimmering", "legendary", "Shimmer", { mutationBoost: "rainbow" }),
+  t("glossy", "Glossy", "common", "Shiny", 5),
+  t("freckled", "Freckled", "common", "Speckled", 5),
+  t("curly", "Curly", "common", "Curled stem", 5),
+  t("mossy", "Mossy", "common", "Earthy", 5),
+  t("twin_fruit", "Twin fruit", "common", "Twin", 5),
+  t("big_leaves", "Big leaves", "common", "Shaded", 5),
+  t("pale_bark", "Pale bark", "common", "Pale", 5),
+  t("striped_fruit", "Striped fruit", "common", "Striped", 8),
+  t("tiny_fruit", "Tiny fruit", "common", "Mini", 5),
+  t("thick_trunk", "Thick trunk", "common", "Sturdy", 5),
+  t("perennial", "Perennial", "common", "Seasoned", 5, { cycles: 2 }),
+  t("variegated", "Variegated", "rare", "Marbled", 10),
+  t("twisted", "Twisted", "rare", "Spiral", 10),
+  t("heart_fruit", "Heart fruit", "rare", "Heart-shaped", 12),
+  t("weeping", "Weeping", "rare", "Teardrop", 10),
+  t("dewy", "Dewy", "rare", "Juicy", 10, { mutationBoost: "wet" }),
+  t("blossoming", "Blossoming", "rare", "Fragrant", 10),
+  t("evergreen", "Evergreen", "rare", "Evergreen", 10, { cycles: 3 }),
+  t("albino", "Albino", "epic", "Pure white", 20),
+  t("glowing_fruit", "Glowing fruit", "epic", "Glowing", 25, { mutationBoost: "starlit" }),
+  t("crystal_veins", "Crystal veins", "epic", "Crystalline", 25, { mutationBoost: "frozen" }),
+  t("shimmering", "Shimmering", "legendary", "Shimmer", 50, { mutationBoost: "rainbow" }),
 ];
 
 export const TRAIT_MAP: Readonly<Record<string, TraitDef>> = Object.fromEntries(TRAITS.map((x) => [x.id, x]));
 export const RARITY_ORDER: readonly Rarity[] = ["common", "rare", "epic", "legendary"];
+
+/** Pair affixes: a plant with both traits may give this instead of their single affixes. */
+export const COMBOS: readonly { affix: string; traits: readonly [string, string]; affixPct: number }[] = [
+  { affix: "Harlequin", traits: ["variegated", "striped_fruit"], affixPct: 35 },
+  { affix: "Willow Coil", traits: ["twisted", "weeping"], affixPct: 35 },
+  { affix: "Romance", traits: ["heart_fruit", "blossoming"], affixPct: 40 },
+  { affix: "Moonlit", traits: ["dewy", "glowing_fruit"], affixPct: 60 },
+  { affix: "Prism", traits: ["glowing_fruit", "crystal_veins"], affixPct: 80 },
+  { affix: "Pearl Halo", traits: ["albino", "shimmering"], affixPct: 120 },
+];
+
+/** Signature parts of bred lines; LineDef.signaturePart is an index into this list. */
+export const SIGNATURE_PARTS = ["Thorn crown", "Lantern", "Ribbon", "Bird", "Mushroom", "Crescent", "Star topper", "Vines"] as const;
 
 // ---- Tier, quality, mutation tables ----
 
@@ -226,7 +240,7 @@ function baseLine(s: BaseSpec, index: number): LineDef {
     signatureTraits: s.signature,
     soil: s.soil,
     w0g: 200,
-    signaturePart: 0,
+    signaturePart: null,
     alleles: pairs,
     chainId: index + 1,
   };

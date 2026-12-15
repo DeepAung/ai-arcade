@@ -1,8 +1,8 @@
-// Public API of the Pixel Grove spec logic (spec rev 2). Import from "@/game/spec".
+// Public API of the Pixel Grove spec logic (docs/PIXEL_GROVE_REQUIREMENTS.md, Blocks 1-2). Import from "@/game/spec".
 export * from "./types.ts";
 export * from "./config.ts";
 export * from "./data.ts";
-export { pick, pickN, salt, addMod256, D, expFp, normalFp, logNormalFp, noiseMilli, Z_SCALE, FP } from "./rng.ts";
+export { pick, pickN, salt, D, expFp, normalFp, logNormalFp, noiseMilli, Z_SCALE, FP } from "./rng.ts";
 export {
   breed,
   makeSeed,
@@ -19,6 +19,7 @@ export {
   isKnownPair,
   registerLine,
   drawLineAlleles,
+  signaturePartOf,
   rollNewTrait,
 } from "./breeding.ts";
 export {
@@ -36,9 +37,9 @@ export {
   type ChainSeed,
   type ChainNum,
 } from "./chain.ts";
-export { growSeconds, growRng, baseGrowSeconds, growFactorFp } from "./growth.ts";
-export { harvest, harvestCycles, harvestsLeft, fruitCount, fruitPrice, mutationChancePpm, fruitMutationChancePpm } from "./harvest.ts";
-export { SEED_PRICES, BUFFS, BUFF_PRICES, seedPrice, sellOptions, auctionSettlement, type BuffId, type SellOptions, type SellContext } from "./economy.ts";
+export { growSeconds, harvestWindowSeconds, baseGrowSeconds, growFactorFp } from "./growth.ts";
+export { harvest, harvestCycles, harvestsLeft, fruitCount, fruitPrice, rollAffixes, mutationChancePpm, fruitMutationChancePpm } from "./harvest.ts";
+export { SEED_PRICES, BUFFS, BUFF_PRICES, seedPrice, sellOptions, auctionSettlement, type SellOptions, type SellContext } from "./economy.ts";
 export {
   dayIndex,
   orderDaySeed,

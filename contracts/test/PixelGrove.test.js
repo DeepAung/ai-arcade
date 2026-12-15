@@ -14,13 +14,13 @@ describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", funct
       //        name            V B L  h2   sig1 sig2 genotype (locked allele pairs)
       const expected = [
         ["Apple", 5, 5, 5, 700, 1, 5, 0xa150n],
-        ["Pear", 4, 7, 4, 600, 6, 11, 0x70b3112222n],
-        ["Plum", 5, 4, 6, 400, 15, 16, 0x1188500055n],
-        ["Pine Berry", 7, 4, 4, 500, 4, 10, 0x2277338473n],
-        ["Fig", 3, 7, 5, 600, 2, 18, 0x439911a344n],
-        ["Lemon", 7, 5, 3, 700, 8, 3, 0x70b2221166n],
+        ["Pear", 4, 7, 4, 600, 6, 11, 0x70a3112222n],
+        ["Plum", 5, 4, 6, 400, 15, 16, 0x1177500055n],
+        ["Pine Berry", 7, 4, 4, 500, 4, 10, 0x2266338473n],
+        ["Fig", 3, 7, 5, 600, 2, 18, 0x438811a344n],
+        ["Lemon", 7, 5, 3, 700, 8, 3, 0x70a2221166n],
         ["Peach", 4, 5, 6, 500, 17, 14, 0x4044501151n],
-        ["Moon Lychee", 3, 3, 9, 300, 20, 12, 0x55aa338872n],
+        ["Moon Lychee", 3, 3, 9, 300, 20, 12, 0x5599338872n],
       ];
       for (const [id, e] of expected.entries()) {
         const l = await game.lines(id + 1);
@@ -41,10 +41,10 @@ describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", funct
 
     it("alleleOf reads the 10 packed nibbles of a genotype", async function () {
       const { game } = await deployRigged();
-      const g = (await game.lines(2)).genotype; // Pear 0x70B3112222
+      const g = (await game.lines(2)).genotype; // Pear 0x70A3112222
       const read = [];
       for (let locus = 0; locus < 5; locus++) read.push([await game.alleleOf(g, locus, 0), await game.alleleOf(g, locus, 1)].map(Number));
-      expect(read).to.deep.equal([[2, 2], [2, 2], [1, 1], [3, 11], [0, 7]]);
+      expect(read).to.deep.equal([[2, 2], [2, 2], [1, 1], [3, 10], [0, 7]]);
     });
   });
 
@@ -90,7 +90,8 @@ describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", funct
       expect([1, 5]).to.include(Number(l.sig1)); // one signature trait from Apple
       expect([2, 18]).to.include(Number(l.sig2)); // one from Fig
       expect(l.w0g).to.be.within(180, 220); // mean 200 g x 0.9..1.1
-      expect(l.part).to.be.below(16);
+      const pair = ethers.AbiCoder.defaultAbiCoder().encode(["uint32"], [(1 << 16) | 5]);
+      expect(l.part).to.equal(BigInt(ethers.keccak256(pair)) % 8n); // hash of the pair: the same for every roll
       expect(l.discoverer).to.equal(c.player.address);
       expect(l.name).to.equal("");
       expect(await c.game.pairLine(1, 5)).to.equal(9);
@@ -111,6 +112,33 @@ describe("Pixel Grove Block 1-2 (line registry, breed and harvest rolls)", funct
         if (pa.includes(child[0]) && pf.includes(child[1])) fromParents++;
       }
       expect(fromParents).to.be.at.least(3);
+    });
+
+    it("First Finder: reserved at the breed, confirmed by the finder's first harvest; others before that are co-discoverers", async function () {
+      const c = await setup();
+      const { child } = await breedWith(c, 1, 3, findLineRng(DISCOVER)); // line 9, found by player
+      expect((await c.game.lines(9)).finderConfirmed).to.equal(false);
+
+      const breedAsOther = async () => {
+        await c.game.connect(c.other).breed(5, 6);
+        const id = await c.game.lastReqId();
+        return { tx: c.game.settleWith(id, 7n), id };
+      };
+      const first = await breedAsOther();
+      await expect(first.tx).to.emit(c.game, "CoDiscovered").withArgs(9, c.other.address);
+      await expect((await breedAsOther()).tx).to.not.emit(c.game, "CoDiscovered"); // once per player
+      expect(await c.game.coDiscoverer(9, c.other.address)).to.equal(true);
+      expect(await c.game.coDiscoverer(9, c.player.address)).to.equal(false);
+
+      const harvest = async (signer, seed) => {
+        await c.game.connect(signer).harvest(seed);
+        return c.game.settleWith(await c.game.lastReqId(), 7n);
+      };
+      // Someone else's harvest of the line does not confirm or take the title.
+      await expect(harvest(c.other, await c.game.rollResultTokenId(first.id))).to.not.emit(c.game, "FirstFinderConfirmed");
+      await expect(harvest(c.player, child)).to.emit(c.game, "FirstFinderConfirmed").withArgs(9, c.player.address);
+      const l = await c.game.lines(9);
+      expect([l.discoverer, l.finderConfirmed]).to.deep.equal([c.player.address, true]);
     });
 
     it("pair with a recipe: always its line (p_known = 1), no second discovery, known = true", async function () {

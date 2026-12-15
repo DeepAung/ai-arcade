@@ -3,7 +3,7 @@
 import React from "react";
 import { Coins, Zap } from "lucide-react";
 import { harvestCycles, isSeedConsumed, type Registry } from "@/game/spec";
-import { POT_COSTS, lineName, type Pot, type Weather } from "@/game/grove";
+import { POT_COSTS, bestUntil, lineName, type Pot, type Weather } from "@/game/grove";
 import { PixelTree, plantArt } from "./PixelArt";
 import { formatRemaining } from "./ui";
 
@@ -385,8 +385,9 @@ function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onUnlock, onF
   }
 
   if (mode === "ready") {
-    // Starting seeds regrow forever; a bred plant shows how many harvests it has left.
-    const cycles = isSeedConsumed(plant.seed) ? ` · ${plant.cycle + 1}/${harvestCycles(plant.seed.traits)}` : "";
+    const rounds = harvestCycles(plant.seed.traits);
+    const cycles = rounds > 1 ? ` · ${plant.cycle + 1}/${rounds}` : "";
+    const best = bestUntil(plant) - now;
     return (
       <div className="flex w-full max-w-[112px] flex-col items-center gap-1">
         <button type="button" onClick={() => onHarvest(pot.id)} className="btn btn-sm w-full">
@@ -395,6 +396,9 @@ function PotLabel({ pot, registry, now, coins, onPlant, onHarvest, onUnlock, onF
         <span className="w-full truncate text-center text-[10px] font-semibold text-cream">
           {lineName(registry, plant.seed.line)}
           {cycles}
+        </span>
+        <span className="text-center text-[10px] text-cream/80" title="Picked after the best window, every fruit loses one quality step">
+          {best >= 0 ? `Best for ${formatRemaining(best)}` : "Late: quality −1"}
         </span>
         {!isSeedConsumed(plant.seed) && <RemovePlant onClick={() => onClear(pot.id)} />}
       </div>
@@ -474,7 +478,7 @@ export function PotShelves(props: PotShelvesProps) {
           <div className="shelf-plank -mt-1" />
           <div className="mt-2 grid grid-cols-4 gap-1.5 px-1 sm:gap-3">
             {row.map((pot) => (
-              <div key={pot.id} className="flex justify-center">
+              <div key={pot.id} className="flex items-start justify-center">
                 <PotLabel pot={pot} {...props} />
               </div>
             ))}

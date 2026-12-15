@@ -37,9 +37,11 @@ import { connectSolanaWallet } from "@/lib/solana/solanaClient";
 import { ChainHubPanel, UsdtShopPanel } from "./ChainPanels";
 import {
   BASE_LINES,
+  BUFFS,
   DEFAULT_PARAMS,
   MUTATIONS,
   QUALITIES,
+  SIGNATURE_PARTS,
   TRAIT_MAP,
   expressLine,
   getDemoSpeed,
@@ -50,6 +52,8 @@ import {
   recipeLine,
   seedPrice,
   type BreedOutcome,
+  type BuffId,
+  type LineDef,
   type MutationId,
   type QualityId,
   type Registry,
@@ -57,10 +61,10 @@ import {
 } from "@/game/spec";
 import {
   LOCAL_ROLLS,
-  MAX_LINE_NAME,
   POT_COSTS,
   STORAGE_KEY,
   breedSeeds,
+  buyBuff,
   buyStarter,
   clearPot,
   createGrove,
@@ -73,7 +77,6 @@ import {
   plantSeed,
   sellToMerchant,
   setWeather,
-  suggestLineNames,
   takeTrophy,
   tick,
   unlockPot,
@@ -84,6 +87,7 @@ import {
   type Weather,
 } from "@/game/grove";
 import { isSfxMuted, setSfxMuted, sfx } from "@/game/sfx";
+import { lineNameChoices } from "@/lib/lineNames";
 import { PixelFruitIcon, PixelSeedIcon, lineArt, plantArt } from "./PixelArt";
 import { PotShelves, WEATHER_LABEL, WindowScene } from "./GardenScene";
 import { PanelHeading, TierBadge, formatRemaining } from "./ui";
@@ -198,7 +202,7 @@ function SeedSummary({ seed, registry }: { seed: Seed; registry: Registry }) {
   );
 }
 
-/** One fruit: icon, line, tier, quality, weight and weather mutation. The caller adds the price or the trophy button. */
+/** One fruit: icon, line, tier, quality, weight, weather mutation and affixes. The caller adds the price or the trophy button. */
 function FruitRow({ fruit, registry, children }: { fruit: BasketFruit; registry: Registry; children?: React.ReactNode }) {
   const m = fruit.mutation ? mutationOf(fruit.mutation) : null;
   return (
@@ -219,6 +223,7 @@ function FruitRow({ fruit, registry, children }: { fruit: BasketFruit; registry:
             {qualityOf(fruit.quality).name}
           </span>{" "}
           · {coins(fruit.weightG)} g
+          {fruit.affixes.length > 0 && <span className="font-semibold text-amber-800"> · {fruit.affixes.join(", ")}</span>}
         </div>
       </div>
       {children}
@@ -227,7 +232,7 @@ function FruitRow({ fruit, registry, children }: { fruit: BasketFruit; registry:
 }
 
 /**
- * The game on spec rev 2 rules. All rules live in @/game/spec and @/game/grove (pure, tested); this component
+ * The game on the rules of docs/PIXEL_GROVE_REQUIREMENTS.md. All rules live in @/game/spec and @/game/grove (pure, tested); this component
  * only calls them and shows the result. `rolls` is the seam to the chain: the default rolls a local random
  * number; the chain layer passes its own (same shape) so the browser recomputes from the contract's stored rng.
  */
@@ -245,8 +250,9 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
   const [pickB, setPickB] = useState<number | null>(null);
   const [muted, setMuted] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [naming, setNaming] = useState<{ lineId: string; suggestions: string[] } | null>(null);
-  const [customName, setCustomName] = useState("");
+  // The line waiting for its name; `choices` is null while the 3 names are being fetched.
+  const [naming, setNaming] = useState<{ lineId: string; choices: string[] | null } | null>(null);
+  const [plantBuffs, setPlantBuffs] = useState<BuffId[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [lastHarvest, setLastHarvest] = useState<{ fruits: BasketFruit[]; seedReturned: boolean } | null>(null);
   const [busyMsg, setBusyMsg] = useState("");
@@ -280,7 +286,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
       const saved = loadGrove(localStorage.getItem(STORAGE_KEY));
       if (saved) setGrove(saved);
       const unnamed = Object.values((saved ?? groveRef.current).registry.lines).find((l) => !l.isBase && l.name === l.id);
-      if (unnamed) openNaming(unnamed.id, suggestLineNames(unnamed));
+      if (unnamed) void openNaming((saved ?? groveRef.current).registry, unnamed);
     } catch {
       // Storage can be unavailable (private mode): play without saving.
     }
@@ -332,18 +338,19 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
     }
   };
 
-  const openNaming = (lineId: string, suggestions: string[]) => {
-    setCustomName("");
-    setNaming({ lineId, suggestions });
+  const openNaming = async (reg: Registry, line: LineDef) => {
+    setNaming({ lineId: line.id, choices: null });
+    const choices = await lineNameChoices(reg, line);
+    setNaming((open) => (open?.lineId === line.id ? { lineId: line.id, choices } : open));
   };
 
-  const handlePlant = (seedId: number, potId: number) =>
+  const handlePlant = (seedId: number, potId: number, buffs: BuffId[] = []) =>
     play("Planting…", "Could not plant", async () => {
       const seed = groveRef.current.seeds.find((s) => s.id === seedId)?.seed;
       if (!seed) return;
       const growRoll = await rolls.plant(seed);
       const g = groveRef.current;
-      const next = plantSeed(g, seedId, potId, growRoll, speed, Date.now());
+      const next = plantSeed(g, seedId, potId, growRoll, speed, Date.now(), buffs);
       if (next === g) return;
       setGrove(next);
       setPlantPotId(null);
@@ -366,8 +373,8 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
       const child = lineName(done.state.registry, done.result.child.line);
       if (done.newLineId) {
         sfx.rareDiscovery();
-        openNaming(done.newLineId, suggestLineNames(done.state.registry.lines[done.newLineId]));
-        pushToast(OUTCOME_TITLE.discovered, "You found it first: name it for the Codex.", "rare");
+        void openNaming(done.state.registry, done.state.registry.lines[done.newLineId]);
+        pushToast(OUTCOME_TITLE.discovered, "First Finder reserved: harvest it once to confirm.", "rare");
       } else {
         sfx.splice();
         const detail = {
@@ -394,18 +401,23 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
       sfx.harvest();
       const after = done.state.pots.find((p) => p.id === potId)?.plant;
       const again = !after
-        ? "The plant is used up."
-        : `It grows again${after.cycle > 0 ? ` (${after.cycle + 1}/${harvestCycles(after.seed.traits)}).` : "."}`;
+        ? "The pot is empty."
+        : `It grows again (${after.cycle + 1}/${harvestCycles(after.seed.traits)}).`;
       pushToast(
         `Harvested ${plural(done.fruits.length, "fruit")}`,
-        `Worth ${coins(done.fruits.reduce((sum, f) => sum + f.price, 0))} coins at the listed price · ${done.seedReturned ? "+1 seed returned (10% chance) · " : ""}${again}`,
+        `Worth ${coins(done.fruits.reduce((sum, f) => sum + f.price, 0))} coins at the listed price · ${done.late ? "picked late, quality −1 · " : ""}${done.seedReturned ? "+1 seed returned (10% chance) · " : ""}${again}`,
         done.fruits.some((f) => f.mutation) ? "rare" : "good"
       );
+      if (done.confirmedLine) pushToast("First Finder confirmed", `${lineName(done.state.registry, done.confirmedLine)} is yours in the Codex.`, "rare");
     });
 
   const confirmName = (name: string) => {
     if (!naming) return;
     const next = nameLine(groveRef.current, naming.lineId, name);
+    if (next === groveRef.current) {
+      pushToast("Name not available", "Pick another one.", "warn");
+      return;
+    }
     setGrove(next);
     setNaming(null);
     sfx.rareDiscovery();
@@ -444,6 +456,13 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
     setGrove(next);
     sfx.coin();
     pushToast("Starter bought", `${lineName(next.registry, lineId)} is in your bag and is never used up.`);
+  };
+
+  const handleBuyBuff = (id: BuffId) => {
+    const next = buyBuff(groveRef.current, id);
+    if (next === groveRef.current) return;
+    setGrove(next);
+    sfx.coin();
   };
 
   const handleUnlockPot = (potId: number) => {
@@ -729,7 +748,10 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                 now={now}
                 coins={grove.coins}
                 selectedPotId={plantPotId ?? -1}
-                onPlant={(potId) => setPlantPotId(potId)}
+                onPlant={(potId) => {
+                  setPlantBuffs([]);
+                  setPlantPotId(potId);
+                }}
                 onHarvest={handleHarvest}
                 onUnlock={handleUnlockPot}
                 onFastGrow={(potId) => setGrove(fastGrow(groveRef.current, potId, Date.now()))}
@@ -1027,6 +1049,34 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                       </div>
                     </div>
 
+                    <div className="panel p-3">
+                      <PanelHeading
+                        icon={<FlaskConical className="h-4 w-4" aria-hidden />}
+                        title="Buffs"
+                        aside={<span className="text-[11px] text-ink-soft">Add one when you plant</span>}
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        {BUFFS.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => handleBuyBuff(b.id)}
+                            disabled={grove.coins < b.price}
+                            title={grove.coins < b.price ? `Need ${b.price} coins` : undefined}
+                            className="tile flex flex-col items-center gap-1 p-2.5 text-center transition hover:border-leaf disabled:opacity-60"
+                          >
+                            <span className="text-xs font-bold">{b.name}</span>
+                            <span className="text-[10px] text-ink-soft">{b.effect}</span>
+                            <span className="chip mt-0.5 px-1.5 py-0.5 text-xs font-bold tabular-nums">
+                              <PixelCoin size={11} />
+                              {b.price}
+                            </span>
+                            <span className="text-[10px] tabular-nums text-ink-soft">In bag: {grove.buffs[b.id]}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <UsdtShopPanel
                       kubProvider={kubProvider}
                       kubAddress={kubAddress}
@@ -1104,12 +1154,18 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                                       Gen {line.depth}
                                     </span>
                                   )}
+                                  {!line.isBase && (
+                                    <span className="text-[10px] font-semibold text-ink-soft">
+                                      {line.finderConfirmed ? "First Finder" : "Harvest once to confirm First Finder"}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-ink-soft">
                                   {line.isBase
                                     ? "Base line"
                                     : `${lineName(registry, line.parents![0])} × ${lineName(registry, line.parents![1])}`}{" "}
                                   · {looks}
+                                  {line.signaturePart !== null && ` · ${SIGNATURE_PARTS[line.signaturePart]}`}
                                 </div>
                               </div>
                             </div>
@@ -1202,14 +1258,33 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
               </button>
             </div>
             <p className="mb-3 text-xs text-ink-soft">
-              A starter stays in the bag and regrows forever. A bred seed becomes the plant and is used up with it.
+              A starter stays in the bag. A bred seed becomes the plant and is used up with it.
             </p>
+            {BUFFS.some((b) => grove.buffs[b.id] > 0) && (
+              <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Buffs for this plant">
+                {BUFFS.filter((b) => grove.buffs[b.id] > 0).map((b) => {
+                  const on = plantBuffs.includes(b.id);
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      aria-pressed={on}
+                      title={b.effect}
+                      onClick={() => setPlantBuffs(on ? plantBuffs.filter((x) => x !== b.id) : [...plantBuffs, b.id])}
+                      className={`btn btn-sm ${on ? "btn-gold" : "btn-soft"}`}
+                    >
+                      {b.name} ×{grove.buffs[b.id]}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="space-y-1.5">
               {grove.seeds.map((owned) => (
                 <button
                   key={owned.id}
                   type="button"
-                  onClick={() => handlePlant(owned.id, plantPot.id)}
+                  onClick={() => handlePlant(owned.id, plantPot.id, plantBuffs)}
                   className="tile flex w-full items-center gap-2.5 p-2 text-left transition hover:border-leaf"
                 >
                   <SeedSummary seed={owned.seed} registry={registry} />
@@ -1221,7 +1296,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
         </div>
       )}
 
-      {/* Name a new line: 3 suggestions or your own name */}
+      {/* Name a new line: pick 1 of 3 names, once and for good */}
       {naming && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4">
           <div
@@ -1249,8 +1324,10 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
             </div>
 
             <div className="mt-4 space-y-2">
-              <div className="text-[11px] font-semibold text-ink-soft">Suggestions</div>
-              {naming.suggestions.map((name) => (
+              <div className="text-[11px] font-semibold text-ink-soft">
+                {naming.choices ? "Pick one. The name is permanent." : "Thinking of 3 names…"}
+              </div>
+              {naming.choices?.map((name) => (
                 <button
                   key={name}
                   type="button"
@@ -1263,28 +1340,6 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
               ))}
             </div>
 
-            <div className="mt-4 flex gap-2">
-              <input
-                type="text"
-                value={customName}
-                onChange={(e) => setCustomName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (customName.trim() || naming.suggestions[0])) confirmName(customName);
-                }}
-                placeholder="Or type your own name…"
-                maxLength={MAX_LINE_NAME}
-                aria-label="Your own name for the line"
-                className="field min-w-0 flex-1"
-              />
-              <button
-                type="button"
-                onClick={() => confirmName(customName)}
-                disabled={!customName.trim() && !naming.suggestions[0]}
-                className="btn"
-              >
-                Save
-              </button>
-            </div>
           </div>
         </div>
       )}

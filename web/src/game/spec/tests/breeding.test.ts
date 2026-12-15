@@ -19,13 +19,14 @@ import {
   recipeLine,
   registerLine,
   rollNewTrait,
+  signaturePartOf,
   TRAITS,
   type AllelePair,
   type LineDef,
   type Registry,
   type Seed,
 } from "../index.ts";
-import { REG, ZERO_MUT, line, near, rev, seedOf } from "./helpers.ts";
+import { REG, ZERO_MUT, line, near, rev, seedOf, withBredLine } from "./helpers.ts";
 
 const P0 = { ...DEFAULT_PARAMS, ...ZERO_MUT };
 const al = (locus: Parameters<typeof alleleIndex>[0], id: string) => alleleIndex(locus, id);
@@ -152,7 +153,7 @@ test("new line stats: depth = max+1, mu = rounded parent mean, h2 = mean, one si
     assert.ok(nl.signatureTraits.some((t) => line("apple").signatureTraits.includes(t)));
     assert.ok(nl.signatureTraits.some((t) => line("moon_lychee").signatureTraits.includes(t)));
     assert.ok(nl.w0g >= 180 && nl.w0g <= 220, "W0 = parent mean x 0.9..1.1");
-    assert.ok(nl.signaturePart! >= 0 && nl.signaturePart! < 16);
+    assert.equal(nl.signaturePart, signaturePartOf(line("moon_lychee"), line("apple")), "a hash of the pair: same for every roll and order");
     assert.equal(r.child.depth, 1);
     assert.equal(r.child.line, nl.id);
   }
@@ -165,6 +166,15 @@ test("new line stats: depth = max+1, mu = rounded parent mean, h2 = mean, one si
       break;
     }
   }
+});
+
+test("h2 of a new line is rounded to 2 decimals; the 28 base pairs spread over the 8 signature parts", () => {
+  const reg = withBredLine("x", "apple", { h2: 550 });
+  const { line: nl } = discover({ ...seedOf("apple"), line: "x" }, seedOf("pear"), "h2r", reg); // (0.55 + 0.60) / 2 = 0.575
+  assert.equal(nl.h2, 580);
+  const bases = Object.values(REG.lines);
+  const parts = new Set(bases.flatMap((a, i) => bases.slice(i + 1).map((b) => signaturePartOf(a, b))));
+  assert.ok(parts.size >= 6 && [...parts].every((p) => p >= 0 && p < 8), `${[...parts]}`);
 });
 
 test("depth grows from the deeper parent: (apple+fig) x pear is depth 2", () => {
