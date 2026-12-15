@@ -2,13 +2,13 @@
   "network": "kubMainnet",
   "chainId": 96,
   "deployer": "0xeEb11bCa148FE38f626DB111b2E2d5dbfeFEeB10",
-  "deployedAt": "2026-12-15T09:44:39.681Z",
+  "deployedAt": "2026-12-15T11:21:42.754Z",
   "contracts": {
     "USDT": "0x21CdC3706B8C7B1836Df0E533Dd884069521350B",
     "DurianEntropy": "0xa32236611eC11980B1F15760eB3432f7e25EFdC8",
-    "PixelGroveNFT": "0x8dE6Fba296488D8d2F1b4510bD8f465192AB641b",
-    "PixelGroveGame": "0xbE590192B3F9015BAf19A1530C23957e01083C34",
-    "PixelGroveMarket": "0x4aAa8a500D9085FcB834618d8B52c8d8e54Db59A",
-    "SolanaGreenhousePass": "0x7d6617714f39F7051C98319307c933D1572AAaF1"
+    "PixelGroveNFT": "0x13Da0F34890c7F9CC01899Ba225087230e50DE37",
+    "PixelGroveGame": "0xe3Ff366b8B33CF72ccbEC476D836C0F6451d014b",
+    "PixelGroveMarket": "0xaB7Ef3950C438Aab6e669B571b28a58cc243e597",
+    "SolanaGreenhousePass": "0x54bDF8E869CCBe11c61dAaDED9E515e18027C707"
   }
 }
