@@ -308,7 +308,8 @@ function SectionCard({
 }
 
 interface ChainHubPanelProps {
-  state: GameState;
+  /** The fields this panel reads from the app state (web/src/game/grove.ts). `seeds` holds old-format genomes only: empty until the chain layer maps them. */
+  state: { seeds: GameState["seeds"] } & Pick<GameState, "unclaimedOnChainCoins" | "kubTxHistory" | "solanaTxHistory">;
   kubProvider: BrowserProvider | null;
   kubAddress: string;
   kubWalletName: string;
