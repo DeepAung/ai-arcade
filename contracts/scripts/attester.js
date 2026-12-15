@@ -1,4 +1,4 @@
-const { Wallet, getAddress } = require("ethers");
+const { ethers: { Wallet, getAddress } } = require("hardhat");
 
 // The EVM address whose signatures SolanaGreenhousePass accepts: the web server signs with SOLANA_ATTESTER_PRIVATE_KEY.
 function solanaAttesterAddress() {
