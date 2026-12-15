@@ -30,6 +30,7 @@ import {
   type KubBalances,
 } from "@/lib/kub/kubClient";
 import { KUB_NET } from "@/lib/kub/config";
+import { useGroveChain } from "@/lib/kub/useGroveChain";
 import { connectSolanaWallet } from "@/lib/solana/solanaClient";
 import { ChainHubPanel, UsdtShopPanel } from "./ChainPanels";
 import {
@@ -175,6 +176,8 @@ export default function PixelGroveApp() {
   const [kubProvider, setKubProvider] = useState<BrowserProvider | null>(null);
   const [kubAddress, setKubAddress] = useState("");
   const [kubWalletName, setKubWalletName] = useState("");
+  // Rev 2 chain layer (seed NFTs, breed/harvest rolls). Shares the wallet connected above.
+  const groveChain = useGroveChain({ provider: kubProvider, address: kubAddress, walletName: kubWalletName });
   const [kubBalances, setKubBalances] = useState<KubBalances | null>(null);
   const [solanaAddress, setSolanaAddress] = useState("");
   const [solanaBalance, setSolanaBalance] = useState("0");
@@ -736,15 +739,10 @@ export default function PixelGroveApp() {
 
   const handleAddSeedFromChain = async (tokenId: number) => {
     if (!kubAddress) return;
-    const b = await fetchKubBalances(kubAddress);
-    setKubBalances(b);
-    const match = b.ownedSeeds.find((s) => s.tokenId === tokenId);
-    if (match) {
-      setState((prev) => ({
-        ...prev,
-        seeds: addSeedToBag(prev.seeds, match.genome, 1),
-      }));
-    }
+    // Rev 2: on-chain seeds live in groveChain.seeds (not the local bag); just refresh both views.
+    void tokenId;
+    setKubBalances(await fetchKubBalances(kubAddress));
+    await groveChain.refresh();
   };
 
   const handleUnlockNextPotViaUsdt = () => {
@@ -1466,6 +1464,7 @@ export default function PixelGroveApp() {
                     onAddKubTx={handleAddKubTx}
                     onAddSolanaTx={handleAddSolanaTx}
                     pushToast={pushToast}
+                    chain={groveChain}
                   />
                 )}
               </section>

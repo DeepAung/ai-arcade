@@ -6,42 +6,42 @@ import {
   ArrowRightLeft,
   Coins,
   ExternalLink,
-  Flame,
   Loader2,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Sprout,
   Wallet,
 } from "lucide-react";
-import { SPECIES_MAP, TIER_CONFIG } from "@/game/data";
-import { isHeritageEligible } from "@/game/engine";
-import type { GameState, SeedGenome } from "@/game/types";
+import type { GameState } from "@/game/types";
+import { BASE_LINES, TRAIT_MAP, harvest as specHarvest, harvestsLeft, type HarvestResult, type Seed } from "@/game/spec";
+import { CLAIM_RECORD } from "@/lib/kub/abi";
 import {
   CONTRACTS,
   IS_MAINNET,
   KUB_NET,
   explorerAddressUrl,
+  explorerTokenUrl,
   explorerTxUrl,
 } from "@/lib/kub/config";
-import type { KubBalances, OnChainSeed } from "@/lib/kub/kubClient";
+import type { KubBalances } from "@/lib/kub/kubClient";
 import {
   quoteKubToUsdt,
-  txBurnToBreed,
   txBuyUsdtBooster,
   txClaimGroveCoins,
   txClaimSolanaSunberryOnKub,
   txFaucetTestUsdt,
-  txMintHeritageSeed,
   txStampSolanaPassportOnKub,
   txSwapKubToUsdt,
 } from "@/lib/kub/kubClient";
+import type { ChainSeedEntry } from "@/lib/kub/grove";
+import type { GroveChain } from "@/lib/kub/useGroveChain";
 import {
   SOLANA_CLUSTER,
   solscanTxUrl,
   txSolanaStampPassport,
   txSolanaSummonSunberry,
 } from "@/lib/solana/solanaClient";
-import { PixelSeedIcon } from "./PixelArt";
 
 interface UsdtShopPanelProps {
   kubProvider: BrowserProvider | null;
@@ -170,7 +170,7 @@ export function UsdtShopPanel({
     {
       type: 3 as const,
       title: `Mystery rare seed pod`,
-      detail: `${IS_MAINNET ? "Durian Entropy" : "On-chain RNG"} roll: Rare → Mythic Heritage Seed NFT`,
+      detail: `${IS_MAINNET ? "Durian Entropy" : "On-chain RNG"} roll: a random starting seed NFT`,
       price: "0.05",
     },
     {
@@ -322,7 +322,10 @@ interface ChainHubPanelProps {
   onConnectSolana: () => void;
   onRefreshBalances: () => Promise<void>;
   onClaimedGrove: (hash: string) => void;
-  onMintedSeed: (seedKey: string, tokenId: number, hash: string) => void;
+  /** Rev 1 Heritage mint is gone; kept optional so callers still compile. */
+  onMintedSeed?: (seedKey: string, tokenId: number, hash: string) => void;
+  /** Rev 2 chain layer (useGroveChain()). When set, the hub shows the seed panel: mint, breed, harvest, name. */
+  chain?: GroveChain;
   onAddSeedFromChain: (tokenId: number) => Promise<void>;
   onSolanaSummoned: (sig: string) => void;
   onAddKubTx: (hash: string, label: string) => void;
@@ -345,21 +348,14 @@ export function ChainHubPanel({
   onConnectSolana,
   onRefreshBalances,
   onClaimedGrove,
-  onMintedSeed,
   onAddSeedFromChain,
   onSolanaSummoned,
   onAddKubTx,
   onAddSolanaTx,
   pushToast,
+  chain,
 }: ChainHubPanelProps) {
-  const [breedA, setBreedA] = useState<number>(0);
-  const [breedB, setBreedB] = useState<number>(0);
   const [lastSolSig, setLastSolSig] = useState<string>("");
-
-  const ownedNfts: OnChainSeed[] = balances?.ownedSeeds ?? [];
-  const mintableBagSeeds = state.seeds.filter(
-    (s) => s.genome.heritageTokenId === undefined && isHeritageEligible(s.genome).eligible
-  );
 
   const handleClaimGrove = async () => {
     if (!kubProvider) return onConnectKub();
@@ -372,63 +368,6 @@ export function ChainHubPanel({
       pushToast(`Claimed ${amt} GROVE!`, "Minted on KUB Chain.", "chain");
     } catch (e) {
       pushToast("Claim Failed", e instanceof Error ? e.message : "Tx rejected", "warn");
-    } finally {
-      setBusyMsg("");
-    }
-  };
-
-  const handleMintSeed = async (seedKey: string, genome: SeedGenome) => {
-    if (!kubProvider) return onConnectKub();
-    const sp = SPECIES_MAP[genome.speciesId];
-    if (!sp) return;
-    try {
-      setBusyMsg(`Minting ${genome.cultivarName ?? sp.name} Heritage NFT on ${KUB_NET.name}...`);
-      const { hash, tokenId } = await txMintHeritageSeed(
-        kubProvider,
-        genome,
-        sp.tier,
-        genome.cultivarName ?? sp.name
-      );
-      onMintedSeed(seedKey, tokenId, hash);
-      await onRefreshBalances();
-      pushToast(
-        `Heritage NFT #${tokenId} Minted!`,
-        `Genome & AI name saved on ${KUB_NET.name}.`,
-        "rare"
-      );
-    } catch (e) {
-      pushToast("Mint Failed", e instanceof Error ? e.message : "Tx rejected", "warn");
-    } finally {
-      setBusyMsg("");
-    }
-  };
-
-  const handleBurnToBreed = async () => {
-    if (!kubProvider) return onConnectKub();
-    if (!breedA || !breedB || breedA === breedB) {
-      pushToast("Select 2 Different NFTs", "Pick Parent A and Parent B.", "warn");
-      return;
-    }
-    try {
-      const { hash, mintedTokenId } = await txBurnToBreed(
-        kubProvider,
-        breedA,
-        breedB,
-        "Entropy Heritage",
-        (m) => setBusyMsg(m)
-      );
-      onAddKubTx(hash, `Burn-to-Breed #${breedA} + #${breedB} → #${mintedTokenId}`);
-      setBreedA(0);
-      setBreedB(0);
-      await onRefreshBalances();
-      if (mintedTokenId) await onAddSeedFromChain(mintedTokenId);
-      pushToast(
-        `Burn-to-Breed Complete (#${mintedTokenId})!`,
-        "Provably-fair child NFT minted on KUB Chain.",
-        "rare"
-      );
-    } catch (e) {
-      pushToast("Burn-to-Breed Failed", e instanceof Error ? e.message : "Tx failed", "warn");
     } finally {
       setBusyMsg("");
     }
@@ -479,21 +418,18 @@ export function ChainHubPanel({
     }
   };
 
-  const handleStampPassport = async (nft: OnChainSeed) => {
+  const handleStampPassport = async (nft: ChainSeedEntry) => {
     if (!solanaAddress) return onConnectSolana();
     try {
       setBusyMsg(`Stamping KUB NFT #${nft.tokenId} onto Solana ${SOLANA_CLUSTER}...`);
       const { signature } = await txSolanaStampPassport({
         kubNftAddress: CONTRACTS.groveNft,
         tokenId: nft.tokenId,
-        speciesId: nft.genome.speciesId,
-        cultivarName:
-          nft.genome.cultivarName ??
-          SPECIES_MAP[nft.genome.speciesId]?.name ??
-          "Heritage",
-        v: nft.genome.v,
-        b: nft.genome.b,
-        l: nft.genome.l,
+        speciesId: nft.seed.line,
+        cultivarName: chain?.registry.lines[nft.seed.line]?.name ?? nft.seed.line,
+        v: nft.seed.genes.V,
+        b: nft.seed.genes.B,
+        l: nft.seed.genes.L,
       });
       onAddSolanaTx(signature, `Passport Stamp KUB #${nft.tokenId}`);
 
@@ -506,6 +442,7 @@ export function ChainHubPanel({
         );
         onAddKubTx(kubHash, `Linked Solana Passport to #${nft.tokenId}`);
         await onRefreshBalances();
+        await chain?.refresh();
       }
       pushToast(
         `Passport Stamped (#${nft.tokenId})!`,
@@ -542,7 +479,7 @@ export function ChainHubPanel({
         {!kubAddress ? (
           <>
             <p className="text-xs text-ink-soft">
-              Optional — connect to claim GROVE, mint Heritage NFTs and use USDT.
+              Optional — connect to mint seed NFTs, breed and harvest on chain, claim GROVE and use USDT.
             </p>
             <div className="flex gap-2">
               <button type="button" onClick={onConnectKub} className="btn flex-1">
@@ -602,123 +539,14 @@ export function ChainHubPanel({
         )}
       </SectionCard>
 
-      {/* Mint Heritage Seed NFT */}
-      <SectionCard icon={<ShieldCheck className="h-4 w-4" aria-hidden />} title="Heritage seed NFTs">
-        {mintableBagSeeds.length === 0 ? (
-          <p className="text-xs text-ink-soft">
-            Splice 2 seeds and harvest a hybrid to unlock minting.
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            {mintableBagSeeds.slice(0, 4).map((stack) => {
-              const sp = SPECIES_MAP[stack.genome.speciesId];
-              if (!sp) return null;
-              return (
-                <div key={stack.key} className="tile flex items-center justify-between gap-2 p-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <PixelSeedIcon genome={stack.genome} size={28} />
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-bold">{stack.genome.cultivarName ?? sp.name}</div>
-                      <div className="text-[10px] text-ink-soft">
-                        {sp.tier} · V{stack.genome.v} B{stack.genome.b} L{stack.genome.l}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleMintSeed(stack.key, stack.genome)}
-                    disabled={busy}
-                    className="btn btn-sm btn-gold shrink-0"
-                  >
-                    Mint
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </SectionCard>
-
-      {/* Burn-to-Breed */}
-      <SectionCard
-        icon={<Flame className="h-4 w-4 text-harvest-dark" aria-hidden />}
-        title="Burn-to-breed"
-        aside={<span className="text-[11px] text-ink-soft">{ownedNfts.length} NFTs</span>}
-      >
-        <p className="text-[11px] text-ink-soft">
-          Burn 2 Heritage NFTs for a provably-fair child ({IS_MAINNET ? "Durian Entropy V2.1" : "testnet commit-reveal"}).
-        </p>
-        {ownedNfts.length >= 2 && (
-          <>
-            <div className="grid grid-cols-2 gap-1.5">
-              {ownedNfts.map((n) => {
-                const sp = SPECIES_MAP[n.genome.speciesId];
-                const isA = breedA === n.tokenId;
-                const isB = breedB === n.tokenId;
-                return (
-                  <div
-                    key={n.tokenId}
-                    className={`tile p-2 text-[11px] ${isA || isB ? "!border-harvest bg-[#fff1df]" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isA) setBreedA(0);
-                        else if (isB) setBreedB(0);
-                        else if (!breedA) setBreedA(n.tokenId);
-                        else setBreedB(n.tokenId);
-                      }}
-                      aria-pressed={isA || isB}
-                      className="w-full text-left"
-                    >
-                      <span className="flex items-center justify-between font-bold">
-                        <span className="truncate">
-                          #{n.tokenId} {sp?.name}
-                        </span>
-                        {(isA || isB) && (
-                          <span className="font-pixel text-[10px] text-harvest-dark">{isA ? "A" : "B"}</span>
-                        )}
-                      </span>
-                      <span className="block text-[10px] text-ink-soft">
-                        {sp ? TIER_CONFIG[sp.tier].tier : ""} · V{n.genome.v} B{n.genome.b} L{n.genome.l}
-                      </span>
-                    </button>
-                    <div className="mt-1">
-                      {n.genome.solanaPassportTx ? (
-                        <a
-                          href={solscanTxUrl(n.genome.solanaPassportTx)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[10px] font-semibold text-violet-700 underline"
-                        >
-                          Solana passport ✓
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleStampPassport(n)}
-                          disabled={busy}
-                          className="text-[10px] font-semibold text-violet-700 underline disabled:opacity-50"
-                        >
-                          Stamp on Solana
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              onClick={handleBurnToBreed}
-              disabled={!breedA || !breedB || breedA === breedB || busy}
-              className="btn w-full"
-            >
-              Burn #{breedA || "?"} + #{breedB || "?"} → roll child
-            </button>
-          </>
-        )}
-      </SectionCard>
+      {/* Rev 2 seeds on chain: mint, breed, harvest, name */}
+      {chain && (
+        <GroveChainPanel
+          chain={chain}
+          onStampPassport={solanaAddress || kubProvider ? handleStampPassport : undefined}
+          pushToast={pushToast}
+        />
+      )}
 
       {/* Solana cross-chain portal */}
       <SectionCard
@@ -787,6 +615,405 @@ export function ChainHubPanel({
                   {tx.sig.slice(0, 8)}… <ExternalLink className="h-3 w-3" aria-hidden />
                 </span>
               </a>
+            ))}
+          </div>
+        </SectionCard>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rev 2 seed panel: connect, my seed NFTs, mint / breed / harvest / name, tx status with KubScan links.
+// Self-contained: give it useGroveChain() and it works on its own.
+// ---------------------------------------------------------------------------------------------------------------
+
+type Toast = (title: string, detail: string, tone?: "good" | "rare" | "warn" | "chain") => void;
+
+interface LastHarvest {
+  seedId: number;
+  rollId: bigint;
+  hash: string;
+  seedReturned: number;
+  result: HarvestResult;
+  line: string;
+}
+
+const PHASE_LABEL: Record<string, string> = {
+  wallet: "Confirm in wallet",
+  mining: "Mining",
+  rolling: "Rolling",
+  settling: "Revealing",
+  done: "Done",
+  error: "Failed",
+};
+
+function shortHash(h: string) {
+  return `${h.slice(0, 8)}…`;
+}
+
+function traitNames(seed: Seed) {
+  return seed.traits.map((t) => TRAIT_MAP[t]?.name ?? t).join(", ");
+}
+
+export function GroveChainPanel({
+  chain,
+  onStampPassport,
+  pushToast,
+}: {
+  chain: GroveChain;
+  /** Optional Solana passport stamp for a seed (the hub passes its own handler). */
+  onStampPassport?: (seed: ChainSeedEntry) => void | Promise<void>;
+  pushToast?: Toast;
+}) {
+  const [pick, setPick] = useState<number[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [lastHarvest, setLastHarvest] = useState<LastHarvest | null>(null);
+  const [lastBreed, setLastBreed] = useState<{ tokenId: number; line: string; known: boolean; hash: string } | null>(null);
+  const toast: Toast = pushToast ?? (() => {});
+  const busy = chain.busy;
+  const lineName = (key: string) => chain.registry.lines[key]?.name ?? key;
+
+  // Every action throws on failure; the error is already in chain.error and chain.txs.
+  const act = async <T,>(fn: () => Promise<T>, ok?: (r: T) => void) => {
+    try {
+      const r = await fn();
+      ok?.(r);
+    } catch (e) {
+      toast("Chain action failed", e instanceof Error ? e.message : String(e), "warn");
+    }
+  };
+
+  const togglePick = (id: number) =>
+    setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id].slice(-2)));
+
+  const doHarvest = (entry: ChainSeedEntry) =>
+    act(
+      () => chain.harvest(entry.tokenId),
+      (r) => {
+        // Fruit from the chain's reveal with the spec rules (weather is the game's; none here).
+        const result = specHarvest(entry.seed, r.rng, {}, chain.registry);
+        setLastHarvest({ seedId: entry.tokenId, rollId: r.rollId, hash: r.hash, seedReturned: r.seedReturned, result, line: entry.seed.line });
+        toast(
+          `Harvested #${entry.tokenId}`,
+          `${result.fruits.length} fruit${r.seedReturned ? ` + seed #${r.seedReturned} returned` : ""}`,
+          "chain",
+        );
+      },
+    );
+
+  const doBreed = () => {
+    const [a, b] = pick;
+    return act(
+      () => chain.breed(a, b),
+      (r) => {
+        setPick([]);
+        setLastBreed({ tokenId: r.tokenId, line: r.lineKey, known: r.known, hash: r.hash });
+        toast(`Bred seed #${r.tokenId}`, `${r.known ? "Known line" : "New roll"}: ${r.lineKey}`, "rare");
+      },
+    );
+  };
+
+  const recordFor = (lineKey: string) => chain.records.find((r) => r.lineKey === lineKey);
+
+  if (!chain.configured) {
+    return (
+      <SectionCard icon={<Sprout className="h-4 w-4" aria-hidden />} title="Seeds on chain">
+        <p className="text-xs text-ink-soft">
+          No game contract set for {KUB_NET.name}. Set NEXT_PUBLIC_GROVE_GAME_ADDRESS and NEXT_PUBLIC_GROVE_NFT_ADDRESS.
+        </p>
+      </SectionCard>
+    );
+  }
+
+  const picked = pick.map((id) => chain.seeds.find((s) => s.tokenId === id)).filter(Boolean) as ChainSeedEntry[];
+  const breedBlocked = picked.some((s) => s.seed.chain?.harvestsUsed || s.harvestPending);
+
+  return (
+    <div className="space-y-3">
+      <SectionCard
+        icon={<Sprout className="h-4 w-4" aria-hidden />}
+        title="Seeds on chain"
+        aside={
+          <span className="chip px-1.5 py-0.5 text-[11px] font-semibold">
+            <span className={`h-2 w-2 rounded-full ${chain.connected ? "bg-leaf" : "bg-stone-300"}`} aria-hidden />
+            {KUB_NET.name} · {KUB_NET.id}
+          </span>
+        }
+      >
+        {!chain.connected ? (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => act(() => chain.connect())} className="btn flex-1">
+              <Wallet className="h-4 w-4" aria-hidden />
+              Connect wallet
+            </button>
+            {process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID && (
+              <button type="button" onClick={() => act(() => chain.connect("walletconnect"))} className="btn btn-soft">
+                KUB Wallet QR
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <a
+              href={explorerAddressUrl(chain.address)}
+              target="_blank"
+              rel="noreferrer"
+              className="truncate font-mono text-ink-soft hover:underline"
+            >
+              {chain.walletName ? `${chain.walletName}: ` : ""}
+              {chain.address.slice(0, 6)}…{chain.address.slice(-4)}
+            </a>
+            <span className="flex shrink-0 items-center gap-2 tabular-nums">
+              {chain.balances && (
+                <span className="text-ink-soft">
+                  {chain.balances.kub} {KUB_NET.symbol} · {chain.balances.usdt} USDT
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void chain.refresh()}
+                className="btn btn-sm btn-soft !px-1.5"
+                aria-label="Refresh seeds"
+                title="Refresh seeds"
+                disabled={chain.loading}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${chain.loading ? "animate-spin" : ""}`} aria-hidden />
+              </button>
+            </span>
+          </div>
+        )}
+
+        {chain.error && (
+          <p role="alert" className="rounded-[5px] border-2 border-harvest bg-[#fff1df] px-2 py-1 text-[11px] text-harvest-dark">
+            {chain.error}
+          </p>
+        )}
+
+        {/* Mint a free starting seed */}
+        <div>
+          <div className="mb-1 text-[11px] font-semibold text-ink-soft">Mint a free starting seed</div>
+          <div className="grid grid-cols-4 gap-1">
+            {BASE_LINES.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                disabled={!chain.connected || busy}
+                onClick={() => act(() => chain.mintBaseSeed(l.chainId!), (r) => toast(`Minted seed #${r.tokenId}`, l.name, "chain"))}
+                className="btn btn-sm btn-soft !px-1 text-[10px]"
+              >
+                {l.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* My seeds */}
+      {chain.connected && (
+        <SectionCard
+          title="My seed NFTs"
+          aside={<span className="text-[11px] text-ink-soft">{chain.seeds.length} seeds · pick 2 to breed</span>}
+        >
+          {chain.seeds.length === 0 ? (
+            <p className="text-xs text-ink-soft">{chain.loading ? "Loading…" : "No seeds yet: mint one above."}</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5">
+              {chain.seeds.map((s) => {
+                const slot = pick.indexOf(s.tokenId);
+                const left = harvestsLeft(s.seed);
+                const planted = (s.seed.chain?.harvestsUsed ?? 0) > 0;
+                return (
+                  <div key={s.tokenId} className={`tile p-2 text-[11px] ${slot >= 0 ? "!border-harvest bg-[#fff1df]" : ""}`}>
+                    <button type="button" onClick={() => togglePick(s.tokenId)} aria-pressed={slot >= 0} className="w-full text-left">
+                      <span className="flex items-center justify-between font-bold">
+                        <span className="truncate">
+                          #{s.tokenId} {lineName(s.seed.line)}
+                        </span>
+                        {slot >= 0 && <span className="font-pixel text-[10px] text-harvest-dark">{slot === 0 ? "A" : "B"}</span>}
+                      </span>
+                      <span className="block text-[10px] text-ink-soft">
+                        V{s.seed.genes.V} B{s.seed.genes.B} L{s.seed.genes.L} · {s.seed.starter ? "starter" : "bred"}
+                        {Number.isFinite(left) ? ` · ${left} harvest${left === 1 ? "" : "s"} left` : ""}
+                      </span>
+                      {s.seed.traits.length > 0 && <span className="block truncate text-[10px] text-ink-soft">{traitNames(s.seed)}</span>}
+                    </button>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        disabled={busy || s.harvestPending || left === 0}
+                        onClick={() => doHarvest(s)}
+                        className="btn btn-sm !px-1.5 text-[10px]"
+                      >
+                        {s.harvestPending ? "Pending…" : planted ? "Harvest again" : "Harvest"}
+                      </button>
+                      <span className="flex items-center gap-1.5">
+                        {s.solanaPassport ? (
+                          <span className="text-[10px] font-semibold text-violet-700" title={s.solanaPassport}>
+                            SOL ✓
+                          </span>
+                        ) : (
+                          onStampPassport && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void onStampPassport(s)}
+                              className="text-[10px] font-semibold text-violet-700 underline disabled:opacity-50"
+                            >
+                              SOL
+                            </button>
+                          )
+                        )}
+                        <a
+                          href={explorerTokenUrl(chain.contracts.nft, s.tokenId)}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Seed #${s.tokenId} on KubScan`}
+                          className="text-forest"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden />
+                        </a>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={doBreed}
+            disabled={pick.length !== 2 || busy || breedBlocked}
+            className="btn w-full"
+          >
+            Breed #{pick[0] ?? "?"} × #{pick[1] ?? "?"}
+            {breedBlocked ? " (planted seeds cannot breed)" : ""}
+          </button>
+          <p className="text-[10px] text-ink-soft">
+            Starting seeds are never used up; a bred seed burns when bred. Each breed and harvest is a{" "}
+            {IS_MAINNET ? "Durian Entropy" : "testnet commit-reveal"} roll.
+          </p>
+        </SectionCard>
+      )}
+
+      {/* Results */}
+      {(lastBreed || lastHarvest) && (
+        <SectionCard title="Last rolls">
+          {lastBreed && (
+            <div className="tile flex items-center justify-between p-2 text-[11px]">
+              <span>
+                Breed → seed #{lastBreed.tokenId} · {lineName(lastBreed.line)} {lastBreed.known ? "" : "(discovery roll)"}
+              </span>
+              <a href={explorerTxUrl(lastBreed.hash)} target="_blank" rel="noreferrer" className="text-forest">
+                <ExternalLink className="h-3 w-3" aria-hidden />
+              </a>
+            </div>
+          )}
+          {lastHarvest && (
+            <div className="tile space-y-1 p-2 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="font-bold">
+                  Harvest #{lastHarvest.seedId} · {lineName(lastHarvest.line)}
+                  {lastHarvest.seedReturned ? ` · seed #${lastHarvest.seedReturned} returned` : ""}
+                </span>
+                <a href={explorerTxUrl(lastHarvest.hash)} target="_blank" rel="noreferrer" className="text-forest">
+                  <ExternalLink className="h-3 w-3" aria-hidden />
+                </a>
+              </div>
+              {lastHarvest.result.fruits.map((f, i) => {
+                const rec = recordFor(lastHarvest.line);
+                const beats = !rec || f.weightG > rec.weightG;
+                return (
+                  <div key={i} className="flex items-center justify-between gap-2">
+                    <span>
+                      Fruit {i + 1}: {f.weightG} g · {f.tier} · {f.quality}
+                      {f.mutation ? ` · ${f.mutation}` : ""} · {f.price} coins
+                    </span>
+                    {CLAIM_RECORD && beats && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          act(
+                            () => chain.claimRecord(lastHarvest.rollId, i, f.weightG),
+                            (r) => toast(r.broken ? "World record!" : "Record claimed", `${f.weightG} g`, "rare"),
+                          )
+                        }
+                        className="btn btn-sm btn-gold !px-1.5 text-[10px]"
+                      >
+                        Claim record
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </SectionCard>
+      )}
+
+      {/* Name lines I discovered */}
+      {chain.unnamedLines.length > 0 && (
+        <SectionCard icon={<Sparkles className="h-4 w-4 text-violet-600" aria-hidden />} title="Name your new line">
+          {chain.unnamedLines.map((l) => (
+            <form
+              key={l.id}
+              className="flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = (names[l.id] ?? "").trim();
+                if (!name) return;
+                void act(() => chain.nameLine(l.chainId!, name), () => toast("Line named", name, "rare"));
+              }}
+            >
+              <input
+                value={names[l.id] ?? ""}
+                onChange={(e) => setNames((n) => ({ ...n, [l.id]: e.target.value }))}
+                maxLength={28}
+                placeholder={`${l.id}: 1-14 characters`}
+                aria-label={`Name for ${l.id}`}
+                className="min-w-0 flex-1 rounded-[5px] border-2 border-ink/20 px-2 py-1 text-xs"
+              />
+              <button type="submit" disabled={busy || ![...(names[l.id] ?? "").trim()].length} className="btn btn-sm">
+                Name
+              </button>
+            </form>
+          ))}
+        </SectionCard>
+      )}
+
+      {/* Tx status */}
+      {chain.txs.length > 0 && (
+        <SectionCard title="Chain activity">
+          <div className="space-y-1">
+            {chain.txs.slice(0, 6).map((t) => (
+              <div key={t.id} className="tile px-2 py-1 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold">{t.label}</span>
+                  <span
+                    className={`shrink-0 font-pixel text-[9px] ${
+                      t.phase === "error" ? "text-harvest-dark" : t.phase === "done" ? "text-forest" : "text-sky"
+                    }`}
+                  >
+                    {t.phase !== "done" && t.phase !== "error" && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" aria-hidden />}
+                    {PHASE_LABEL[t.phase] ?? t.phase}
+                  </span>
+                </div>
+                {t.phase !== "done" && <div className="truncate text-[10px] text-ink-soft">{t.message}</div>}
+                <div className="flex gap-2 font-mono text-[10px]">
+                  {t.hash && (
+                    <a href={explorerTxUrl(t.hash)} target="_blank" rel="noreferrer" className="text-forest hover:underline">
+                      tx {shortHash(t.hash)}
+                    </a>
+                  )}
+                  {t.settleHash && (
+                    <a href={explorerTxUrl(t.settleHash)} target="_blank" rel="noreferrer" className="text-forest hover:underline">
+                      reveal {shortHash(t.settleHash)}
+                    </a>
+                  )}
+                  {t.rollId && <span className="text-ink-soft">roll {t.rollId}</span>}
+                </div>
+              </div>
             ))}
           </div>
         </SectionCard>
