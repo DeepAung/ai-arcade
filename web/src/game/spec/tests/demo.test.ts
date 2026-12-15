@@ -107,8 +107,10 @@ test("contest: one entry a day, top 3 win coins and a cup, tier does not count, 
   }
 });
 
-test("the test Legendary is a real Legendary apple", () => {
-  const g = demo.giftLegendary(withFruit(), random256);
-  assert.equal(g.fruits[0].tier, "legendary");
-  assert.ok(g.fruits[0].price > 0 && demo.canShowcase(g.fruits[0]));
+test("the test Legendary and Mythic are real apples of that tier", () => {
+  for (const tier of ["legendary", "mythic"] as const) {
+    const g = demo.giftShowpiece(withFruit(), tier, random256);
+    assert.equal(g.fruits[0].tier, tier);
+    assert.ok(g.fruits[0].price > 0 && demo.canShowcase(g.fruits[0]));
+  }
 });

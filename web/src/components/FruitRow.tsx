@@ -2,6 +2,7 @@ import React from "react";
 import { MUTATIONS, QUALITIES, type MutationId, type QualityId, type Registry } from "@/game/spec";
 import { lineName, type BasketFruit } from "@/game/grove";
 import { PixelFruitIcon, lineArt } from "./PixelArt";
+import { RareAura, rareCard } from "./RareFx";
 import { TierBadge } from "./ui";
 
 const QUALITY_COLOR: Record<QualityId, string> = {
@@ -25,7 +26,7 @@ const qualityOf = (id: QualityId) => QUALITIES.find((q) => q.id === id)!;
 
 export function PixelCoin({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" aria-hidden className="shrink-0">
+    <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" aria-hidden className="fx-coin shrink-0">
       <rect x="2" y="0" width="4" height="8" fill="#b88f1c" />
       <rect x="0" y="2" width="8" height="4" fill="#b88f1c" />
       <rect x="1" y="1" width="6" height="6" fill="#b88f1c" />
@@ -40,8 +41,10 @@ export function PixelCoin({ size = 14 }: { size?: number }) {
 export function FruitRow({ fruit, registry, children }: { fruit: BasketFruit; registry: Registry; children?: React.ReactNode }) {
   const m = fruit.mutation ? mutationOf(fruit.mutation) : null;
   return (
-    <div className="tile flex items-center gap-2.5 p-2">
-      <PixelFruitIcon art={lineArt(registry.lines[fruit.line])} mutation={fruit.mutation} size={30} />
+    <div className={`tile flex items-center gap-2.5 p-2 ${rareCard(fruit.tier)}`}>
+      <RareAura tier={fruit.tier}>
+        <PixelFruitIcon art={lineArt(registry.lines[fruit.line])} mutation={fruit.mutation} size={32} />
+      </RareAura>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold">
           <span className="truncate">{lineName(registry, fruit.line)}</span>

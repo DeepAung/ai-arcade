@@ -11,7 +11,7 @@ import {
   deliverQuest,
   demoDay,
   enterContest,
-  giftLegendary,
+  giftShowpiece,
   listFruit,
   maxFruitPrice,
   mintBlock,
@@ -23,6 +23,7 @@ import {
 import { sfx } from "@/game/sfx";
 import { PixelFruitIcon, lineArt } from "./PixelArt";
 import { FruitRow, PixelCoin } from "./FruitRow";
+import { RareAura, rareCard } from "./RareFx";
 import { PanelHeading } from "./ui";
 
 const coins = (n: number) => n.toLocaleString();
@@ -74,6 +75,7 @@ export function GoalsPanel({
   update,
   now,
   demoTools,
+  onRare,
   pushToast,
 }: {
   grove: GroveState;
@@ -82,6 +84,8 @@ export function GoalsPanel({
   update: (next: GroveState) => void;
   now: number;
   demoTools: boolean;
+  /** Plays the Legendary / Mythic reveal. */
+  onRare: (fruit: BasketFruit) => void;
   pushToast: (title: string, detail: string, tone?: "good" | "rare" | "warn" | "chain") => void;
 }) {
   const [contestPick, setContestPick] = useState<number | null>(null);
@@ -152,18 +156,22 @@ export function GoalsPanel({
         <div className="panel p-3">
           <PanelHeading icon={<Wrench className="h-4 w-4" aria-hidden />} title="Demo tools" />
           <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                update(giftLegendary(current(), random256));
-                sfx.rareDiscovery();
-                pushToast("Legendary apple added", "It is in your basket: mint it, list it or enter the contest.", "rare");
-              }}
-              className="btn btn-sm btn-gold"
-            >
-              Get a Legendary fruit
-            </button>
-            <button type="button" onClick={() => update(nextDay(current(), Date.now()))} className="btn btn-sm btn-sky">
+            {(["legendary", "mythic"] as const).map((tier) => (
+              <button
+                key={tier}
+                type="button"
+                onClick={() => {
+                  const next = giftShowpiece(current(), tier, random256);
+                  update(next);
+                  onRare(next.fruits[0]);
+                  pushToast(`${tier === "mythic" ? "Mythic" : "Legendary"} apple added`, "It is in your basket: mint it, list it or enter the contest.", "rare");
+                }}
+                className="btn btn-sm btn-gold"
+              >
+                Get a {tier === "mythic" ? "Mythic" : "Legendary"} fruit
+              </button>
+            ))}
+            <button type="button" onClick={() => update(nextDay(current(), Date.now()))} className="btn btn-sm btn-sky col-span-2">
               Skip to the next day
             </button>
           </div>
@@ -278,8 +286,10 @@ export function GoalsPanel({
             );
           })}
           {demo.nfts.map((n) => (
-            <div key={n.id} className="tile flex flex-wrap items-center gap-2 !border-gold/70 bg-[#fdf6d8] p-2">
-              <PixelFruitIcon art={lineArt(registry.lines[n.fruit.line])} mutation={n.fruit.mutation} size={30} />
+            <div key={n.id} className={`tile flex flex-wrap items-center gap-2 !border-gold/70 bg-[#fdf6d8] p-2 ${rareCard(n.fruit.tier)}`}>
+              <RareAura tier={n.fruit.tier}>
+                <PixelFruitIcon art={lineArt(registry.lines[n.fruit.line])} mutation={n.fruit.mutation} size={32} />
+              </RareAura>
               <div className="min-w-[110px] flex-1">
                 <div className="text-[13px] font-bold">
                   {n.cup ? "🏆 " : ""}

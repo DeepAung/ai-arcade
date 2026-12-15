@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserProvider } from "ethers";
 import {
   Backpack,
@@ -39,7 +39,6 @@ import {
   BASE_LINES,
   BUFFS,
   DEFAULT_PARAMS,
-  SIGNATURE_PARTS,
   TRAIT_MAP,
   expressLine,
   getDemoSpeed,
@@ -82,10 +81,13 @@ import {
   type RollSource,
   type Weather,
 } from "@/game/grove";
+import { exploreMap } from "@/game/explore";
 import { isSfxMuted, setSfxMuted, sfx } from "@/game/sfx";
 import { lineNameChoices } from "@/lib/lineNames";
-import { PixelSeedIcon, lineArt, plantArt } from "./PixelArt";
-import { PotShelves, WEATHER_LABEL, WindowScene } from "./GardenScene";
+import { LineIcon, PixelSeedIcon, lineArt, plantArt } from "./PixelArt";
+import { PotShelves, WEATHER_LABEL, WindowScene, type HarvestBurst } from "./GardenScene";
+import { RareAura, RareReveal, isShowpiece } from "./RareFx";
+import { CodexMap } from "./CodexMap";
 import { FruitRow, PixelCoin } from "./FruitRow";
 import { GoalsPanel } from "./GoalsPanel";
 import { PanelHeading, formatRemaining } from "./ui";
@@ -194,6 +196,8 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
   const [plantBuffs, setPlantBuffs] = useState<BuffId[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [lastHarvest, setLastHarvest] = useState<{ fruits: BasketFruit[]; seedReturned: boolean } | null>(null);
+  const [burst, setBurst] = useState<HarvestBurst | null>(null);
+  const [rare, setRare] = useState<BasketFruit | null>(null);
   const [busyMsg, setBusyMsg] = useState("");
   const inFlight = useRef(false);
 
@@ -217,6 +221,22 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  // Both effects play once and then leave the page (a hidden tab would replay them when it is shown again).
+  useEffect(() => {
+    if (!burst) return;
+    const timer = setTimeout(() => setBurst(null), 2000);
+    return () => clearTimeout(timer);
+  }, [burst]);
+  useEffect(() => {
+    if (!rare) return;
+    const timer = setTimeout(() => setRare(null), 3000);
+    return () => clearTimeout(timer);
+  }, [rare]);
+  const revealRare = (fruit: BasketFruit) => {
+    setRare(fruit);
+    sfx.rareDiscovery();
+  };
 
   // After mount: read ?demo= (not during render: no hydration mismatch), load the saved grove, reopen an unnamed line.
   useEffect(() => {
@@ -337,7 +357,13 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
       if (!done) return;
       setGrove(done.state);
       setLastHarvest({ fruits: done.fruits, seedReturned: done.seedReturned });
+      setBurst({ id: done.fruits[0].id, potId, fruits: done.fruits });
       sfx.harvest();
+      const best = done.fruits.find((f) => f.tier === "mythic") ?? done.fruits.find((f) => isShowpiece(f.tier));
+      if (best) {
+        revealRare(best);
+        pushToast(`${best.tier === "mythic" ? "Mythic" : "Legendary"} fruit!`, `${lineName(done.state.registry, best.line)} · ${coins(best.price)} coins. Goals can mint or list it.`, "rare");
+      }
       const after = done.state.pots.find((p) => p.id === potId)?.plant;
       const again = !after
         ? "The pot is empty."
@@ -514,6 +540,10 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
   const registry = grove.registry;
   const lines = Object.values(registry.lines);
   const discovered = lines.filter((l) => !l.isBase);
+  const explored = useMemo(
+    () => exploreMap(registry, groveChain.registry, groveChain.bredLines, groveChain.address),
+    [registry, groveChain.registry, groveChain.bredLines, groveChain.address],
+  );
   const freePot = grove.pots.find((p) => p.unlocked && !p.plant);
   const seedA = grove.seeds.find((s) => s.id === pickA)?.seed;
   const seedB = grove.seeds.find((s) => s.id === pickB)?.seed;
@@ -555,7 +585,9 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                 </div>
                 <div className="chip h-8 px-2 text-[13px] font-bold tabular-nums" title="Grove Coins">
                   <PixelCoin />
-                  {coins(grove.coins)}
+                  <span key={grove.coins} className="fx-bump">
+                    {coins(grove.coins)}
+                  </span>
                 </div>
                 <div className="relative">
                   <button
@@ -654,7 +686,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                 </div>
               )}
               {lastHarvest && (
-                <div className="panel m-3 space-y-1.5 p-3">
+                <div key={lastHarvest.fruits[0].id} className="panel fx-enter m-3 space-y-1.5 p-3">
                   <PanelHeading
                     icon={<ShoppingBasket className="h-4 w-4" aria-hidden />}
                     title="Last harvest"
@@ -687,6 +719,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                 now={now}
                 coins={grove.coins}
                 selectedPotId={plantPotId ?? -1}
+                burst={burst}
                 onPlant={(potId) => {
                   setPlantBuffs([]);
                   setPlantPotId(potId);
@@ -745,8 +778,9 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
               </nav>
 
               <section
+                key={panelTab}
                 aria-label={TABS.find((t) => t.id === panelTab)?.label}
-                className={`${activeTab === "garden" ? "hidden" : "block"} flex-1 space-y-3 bg-parchment p-3 pb-24 lg:block lg:pb-4`}
+                className={`fx-tab ${activeTab === "garden" ? "hidden" : "block"} flex-1 space-y-3 bg-parchment p-3 pb-24 lg:block lg:pb-4`}
               >
                 {/* BREED */}
                 {panelTab === "breed" && (
@@ -947,7 +981,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
 
                 {/* GOALS: quests, contest, showcase NFTs, market (browser demo) */}
                 {panelTab === "goals" && (
-                  <GoalsPanel grove={grove} current={() => groveRef.current} update={setGrove} now={now} demoTools={speed > 1} pushToast={pushToast} />
+                  <GoalsPanel grove={grove} current={() => groveRef.current} update={setGrove} now={now} demoTools={speed > 1} onRare={revealRare} pushToast={pushToast} />
                 )}
 
                 {/* SHOP */}
@@ -1054,7 +1088,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                   <>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                       {[
-                        { label: "Lines found", value: String(discovered.length) },
+                        { label: "Lines found", value: String([...explored.nodes.values()].filter((n) => n.explored && n.parents).length) },
                         { label: "Breeds", value: String(grove.totalBreeds) },
                         { label: "Harvests", value: String(grove.totalHarvests) },
                         {
@@ -1069,54 +1103,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
                       ))}
                     </div>
 
-                    <div className="panel p-3">
-                      <PanelHeading
-                        icon={<BookOpen className="h-4 w-4" aria-hidden />}
-                        title="Codex: lines"
-                        aside={
-                          <span className="text-[11px] text-ink-soft">
-                            {lines.length - discovered.length} base · {discovered.length} discovered
-                          </span>
-                        }
-                      />
-                      <div className="space-y-1.5">
-                        {[...discovered, ...lines.filter((l) => l.isBase)].map((line) => {
-                          const looks = expressLine(line)
-                            .map((lk, i) => lookName(i, lk))
-                            .join(" · ");
-                          return (
-                            <div
-                              key={line.id}
-                              className={`tile flex items-center gap-2.5 p-2 ${line.isBase ? "" : "!border-gold/70 bg-[#fdf6d8]"}`}
-                            >
-                              <PixelSeedIcon art={lineArt(line)} size={34} />
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold">
-                                  <span className="truncate">{lineName(registry, line.id)}</span>
-                                  {!line.isBase && (
-                                    <span className="rounded-[3px] border border-gold bg-gold/30 px-1 font-pixel text-[9px] leading-[13px] text-amber-900">
-                                      Gen {line.depth}
-                                    </span>
-                                  )}
-                                  {!line.isBase && (
-                                    <span className="text-[10px] font-semibold text-ink-soft">
-                                      {line.finderConfirmed ? "First Finder" : "Harvest once to confirm First Finder"}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[11px] text-ink-soft">
-                                  {line.isBase
-                                    ? "Base line"
-                                    : `${lineName(registry, line.parents![0])} × ${lineName(registry, line.parents![1])}`}{" "}
-                                  · {looks}
-                                  {line.signaturePart !== null && ` · ${SIGNATURE_PARTS[line.signaturePart]}`}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <CodexMap map={explored} />
                   </>
                 )}
 
@@ -1148,6 +1135,8 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
         </div>
       </div>
 
+      {rare && <RareReveal key={rare.id} fruit={rare} registry={registry} />}
+
       {/* Toasts */}
       <div
         aria-live="polite"
@@ -1157,7 +1146,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
           <div
             key={t.id}
             role={t.tone === "warn" ? "alert" : "status"}
-            className={`panel pointer-events-auto flex w-full max-w-sm items-start gap-2 border-l-[6px] py-2 pl-3 pr-1.5 text-xs ${TOAST_TONE[t.tone]}`}
+            className={`panel fx-toast pointer-events-auto flex w-full max-w-sm items-start gap-2 border-l-[6px] py-2 pl-3 pr-1.5 text-xs ${TOAST_TONE[t.tone]}`}
           >
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-bold">{t.title}</div>
@@ -1185,7 +1174,7 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
             role="dialog"
             aria-modal="true"
             aria-labelledby="plant-sheet-title"
-            className="panel max-h-[80dvh] w-full max-w-md overflow-y-auto !rounded-b-none p-4 sm:!rounded-md"
+            className="panel fx-pop max-h-[80dvh] w-full max-w-md overflow-y-auto !rounded-b-none p-4 sm:!rounded-md"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-1 flex items-center justify-between">
@@ -1248,10 +1237,12 @@ export default function PixelGroveApp({ rolls = LOCAL_ROLLS }: { rolls?: RollSou
             aria-modal="true"
             aria-labelledby="naming-title"
             aria-describedby="naming-desc"
-            className="panel w-full max-w-md p-5"
+            className="panel fx-pop w-full max-w-md p-5"
           >
             <div className="flex items-center gap-3">
-              <PixelSeedIcon art={lineArt(registry.lines[naming.lineId])} size={52} />
+              <RareAura tier="legendary">
+                <LineIcon art={lineArt(registry.lines[naming.lineId])} size={72} />
+              </RareAura>
               <div>
                 <span className="rounded-[3px] border border-gold bg-gold/30 px-1.5 font-pixel text-[10px] leading-4 text-amber-900">
                   First discovery!

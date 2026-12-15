@@ -37,6 +37,7 @@ import type { ChainSeedEntry } from "@/lib/kub/grove";
 import type { GroveChain } from "@/lib/kub/useGroveChain";
 import { lineNameChoices } from "@/lib/lineNames";
 import { solscanTxUrl } from "@/lib/solana/pass";
+import { isShowpiece, rareCard } from "./RareFx";
 import { MarketPanel } from "./MarketPanel";
 import { SolanaPassPanel } from "./SolanaPassPanel";
 
@@ -835,7 +836,7 @@ export function GroveChainPanel({
                 const rec = recordFor(lastHarvest.line);
                 const beats = !rec || f.weightG > rec.weightG;
                 return (
-                  <div key={i} className="flex items-center justify-between gap-2">
+                  <div key={i} className={`flex items-center justify-between gap-2 ${isShowpiece(f.tier) ? `rounded border px-1.5 py-1 ${rareCard(f.tier)}` : ""}`}>
                     <span>
                       Fruit {i + 1}: {f.weightG} g · {f.tier} · {f.quality}
                       {f.mutation ? ` · ${f.mutation}` : ""}

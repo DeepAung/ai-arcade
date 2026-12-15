@@ -266,11 +266,11 @@ export function sellNft(state: GroveState, nftId: number): GroveState {
   });
 }
 
-/** Demo tool: a Legendary apple. A real harvest, rolled again until the tier comes up (about 1 in 180). */
-export function giftLegendary(state: GroveState, roll: () => bigint): GroveState {
-  const legendary = TIERS.findIndex((t) => t.id === "legendary");
+/** Demo tool: a Legendary or Mythic apple. A real harvest, rolled again until the tier comes up. */
+export function giftShowpiece(state: GroveState, tier: "legendary" | "mythic", roll: () => bigint): GroveState {
+  const wanted = TIERS.findIndex((t) => t.id === tier);
   let r = roll();
-  while (rollTier(r, 0, DEFAULT_PARAMS) !== legendary) r = roll();
+  while (rollTier(r, 0, DEFAULT_PARAMS) !== wanted) r = roll();
   const [fruit] = harvest(makeSeed(BASE_LINES[0]), r, {}, state.registry).fruits;
   return { ...state, fruits: [{ ...fruit, id: state.nextId }, ...state.fruits], nextId: state.nextId + 1 };
 }

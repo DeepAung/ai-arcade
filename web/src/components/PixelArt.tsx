@@ -1,11 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { FRUIT_COLORS, LEAF_COLORS, SPECIES_MAP } from "@/game/data";
+import { FRUIT_ART, LEAF_ART, type Palette } from "@/game/linePalettes";
 import type { SeedGenome } from "@/game/types";
+import { lineArtUrl } from "@/lib/lineArt/look";
 import { LOCI, expressLine, type LineDef, type Look, type MutationId, type Seed } from "@/game/spec";
 
-type Palette = Pick<(typeof LEAF_COLORS)[number], "light" | "main" | "dark">;
 type Canopy = "round" | "pine" | "palm" | "crystal" | "weeping" | "lotus";
 
 /** What a plant looks like in rev 2: the LOCKED looks of its line (5 loci) plus the seed's own traits. */
@@ -18,37 +19,10 @@ export interface PlantArt {
   fruit2?: Palette;
   shape: "star" | "spiky" | "pear" | "round";
   traits: readonly string[];
+  /** The AI picture of the line. The drawing below stays until it is loaded, and for good when there is none. */
+  picture?: string;
 }
 
-// Colours of the 12 leaf and 12 fruit alleles, keyed by allele id (light, main, dark). main = the locked colour of the requirements, 2.2.
-const LEAF_ART: Record<string, Palette> = {
-  forest: { light: "#5b8c3a", main: "#2f6b2a", dark: "#1c2e0a" },
-  leaf: { light: "#86c96a", main: "#4b9a34", dark: "#234d18" },
-  lime: { light: "#d9f99d", main: "#8cc63f", dark: "#3f6212" },
-  olive: { light: "#e7e5a4", main: "#7d8a2e", dark: "#3f4312" },
-  teal: { light: "#99f6e4", main: "#2a9d8f", dark: "#134e4a" },
-  golden: { light: "#fde68a", main: "#d8b030", dark: "#713f12" },
-  autumn: { light: "#fed7aa", main: "#d9762b", dark: "#7c2d12" },
-  sky: { light: "#bae6fd", main: "#5aa9e6", dark: "#075985" },
-  silver: { light: "#f1f5f9", main: "#b8c4cc", dark: "#64748b" },
-  crimson: { light: "#fecaca", main: "#b3263a", dark: "#7f1d1d" },
-  purple: { light: "#e9d5ff", main: "#7b4bc4", dark: "#581c87" },
-  midnight: { light: "#c7d2fe", main: "#2b2f6b", dark: "#1e1b4b" },
-};
-const FRUIT_ART: Record<string, Palette> = {
-  red: { light: "#fda4af", main: "#d6392f", dark: "#881337" },
-  orange: { light: "#fed7aa", main: "#f08a1c", dark: "#9a3412" },
-  yellow: { light: "#fef08a", main: "#f2d13a", dark: "#a16207" },
-  lime: { light: "#d9f99d", main: "#a8d92a", dark: "#3f6212" },
-  pink: { light: "#fbcfe8", main: "#f27fa5", dark: "#9d174d" },
-  coral: { light: "#ffd0c2", main: "#ff7f60", dark: "#9f1239" },
-  teal: { light: "#99f6e4", main: "#20b2aa", dark: "#134e4a" },
-  blue: { light: "#bfdbfe", main: "#3b5bdb", dark: "#1e3a8a" },
-  purple: { light: "#e9d5ff", main: "#7a3fb5", dark: "#581c87" },
-  black: { light: "#a3a3a3", main: "#2a2230", dark: "#000000" },
-  white_pearl: { light: "#ffffff", main: "#f2eee6", dark: "#94a3b8" },
-  gold: { light: "#fef08a", main: "#e8b923", dark: "#b45309" },
-};
 // The 8 tree alleles drawn with the 6 canopy shapes this file has (bush = round, tall = cone).
 const CANOPY_ART: Record<string, Canopy> = {
   round: "round", bush: "round", tall: "pine", cone: "pine", spreading: "lotus", droop: "weeping", spiky: "crystal", palm: "palm",
@@ -71,12 +45,55 @@ export function lineArt(line: LineDef): PlantArt {
     fruit2: color.second === undefined ? undefined : palette(FRUIT_ART, 3, { allele: color.second }),
     shape: SHAPE_ART[alleleId(2, shape)] ?? "round",
     traits: [],
+    picture: lineArtUrl(line),
   };
 }
 
 /** Art of a plant = its line's looks (every plant of a line looks the same) + the seed's own traits. */
 export function plantArt(seed: Seed, line: LineDef): PlantArt {
   return { ...lineArt(line), traits: seed.traits };
+}
+
+// One request per picture and page load, shared by every pot and list that shows the line.
+const pictures = new Map<string, Promise<boolean>>();
+
+function loadPicture(url: string): Promise<boolean> {
+  let loading = pictures.get(url);
+  if (!loading) {
+    loading = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(true);
+      img.onerror = () => resolve(false);
+      img.src = url;
+    });
+    pictures.set(url, loading);
+  }
+  return loading;
+}
+
+/** The line's AI picture once it is loaded, else null. */
+function usePicture(url: string | undefined): string | null {
+  const [loaded, setLoaded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let mounted = true;
+    void loadPicture(url).then((ok) => {
+      if (mounted && ok) setLoaded(url);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [url]);
+  return loaded !== null && loaded === url ? url : null;
+}
+
+/** The line's AI picture for lists and dialogs; its seed icon until there is one. */
+export function LineIcon({ art, size }: { art: PlantArt; size: number }) {
+  const picture = usePicture(art.picture);
+  if (!picture) return <PixelSeedIcon art={art} size={size} />;
+  // Already a 64px pixel-art PNG with its own cache headers: next/image would only blur it.
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={picture} alt="" width={size} height={size} className="fx-idle shrink-0 select-none [image-rendering:pixelated]" />;
 }
 
 interface PixelTreeProps {
@@ -113,6 +130,7 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
     mode === "empty" ? "empty" : mode === "ready" ? "mature" : progress < 0.45 ? "sprout" : "sapling";
 
   const canopy = art?.canopy ?? "round";
+  const picture = usePicture(art?.picture);
 
   return (
     <svg
@@ -124,7 +142,7 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
     >
       {/* Aura glow of a mature plant (pink when Shimmering) */}
       {(stage === "mature" || isShimmering) && (
-        <circle cx="12" cy="11" r="9" fill={isShimmering ? "#f472b6" : "#a8a29e"} opacity={stage === "mature" ? 0.16 : 0.08} />
+        <circle cx="12" cy="11" r="9" fill={isShimmering ? "#f472b6" : "#a8a29e"} opacity={stage === "mature" ? 0.16 : 0.08} className="fx-halo" />
       )}
 
       {/* Terracotta Pixel Pot */}
@@ -140,9 +158,20 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
 
       {/* EMPTY */}
       {stage === "empty" && !locked && (
-        <rect x="11" y="15" width="2" height="1" fill="#78523d" opacity="0.6" />
+        <rect x="11" y="15" width="2" height="1" fill="#78523d" opacity="0.6" className="fx-crumb" />
       )}
 
+      {/* Leaves coming off a ripe plant */}
+      {stage === "mature" && (
+        <>
+          <rect x="7" y="10" width="1" height="1" fill={leaf.main} className="fx-leaf-fall" />
+          <rect x="16" y="9" width="1" height="1" fill={(leafAlt ?? leaf).light} className="fx-leaf-fall fx-leaf-fall-late" />
+        </>
+      )}
+
+      {/* The plant sways from the soil; it pops up at every growth stage (new key = the animation runs again) */}
+      <g className="fx-sway">
+      <g key={stage} className="fx-grow">
       {/* SPROUT */}
       {stage === "sprout" && (
         <>
@@ -154,8 +183,21 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
         </>
       )}
 
+      {/* AI picture of the line: 64x64, its trunk ends at the bottom centre, so it stands in the soil. Young plants are smaller. */}
+      {picture && (stage === "sapling" || stage === "mature") && (
+        <image
+          href={picture}
+          x="3"
+          y="-1.5"
+          width="18"
+          height="18"
+          transform={stage === "sapling" ? "translate(12 16.5) scale(0.6) translate(-12 -16.5)" : undefined}
+          style={{ imageRendering: "pixelated", filter: isAlbino ? "saturate(0.2) brightness(1.5)" : isGlowing ? `drop-shadow(0 0 1px ${fruitPal.light})` : undefined }}
+        />
+      )}
+
       {/* SAPLING */}
-      {stage === "sapling" && (
+      {stage === "sapling" && !picture && (
         <>
           <rect x="11" y="11" width="2" height="5" fill="#7c4a2d" />
           <rect x="12" y="12" width="1" height="4" fill="#5c331c" />
@@ -167,7 +209,7 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
       )}
 
       {/* MATURE */}
-      {stage === "mature" && (
+      {stage === "mature" && !picture && (
         <>
           {/* Trunk */}
           <rect x="11" y="10" width="2" height="6" fill="#7c4a2d" />
@@ -243,6 +285,28 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
           {/* Two-tone leaf: the second colour shows as a patch */}
           {leafAlt && <rect x="14" y="5" width="3" height="2" fill={leafAlt.main} />}
 
+          {/* Hanging Fruits */}
+          <rect x="7" y="8" width="2" height="2" fill={fruitPal.main} />
+          <rect x="7" y="8" width="1" height="1" fill={fruitPal.light} />
+          <rect x="15" y="9" width="2" height="2" fill={fruitAlt.main} />
+          <rect x="15" y="9" width="1" height="1" fill={fruitAlt.light} />
+          <rect x="11" y="6" width="2" height="2" fill={fruitPal.main} />
+          <rect x="11" y="6" width="1" height="1" fill={fruitPal.light} />
+
+          {/* Glowing fruit halo */}
+          {isGlowing && (
+            <>
+              <rect x="6" y="7" width="4" height="4" fill={fruitPal.light} opacity="0.28" />
+              <rect x="14" y="8" width="4" height="4" fill={fruitPal.light} opacity="0.28" />
+            </>
+          )}
+
+        </>
+      )}
+
+      {/* Trait overlays, the same on the drawing and on the picture */}
+      {stage === "mature" && (
+        <>
           {/* Variegated marbled leaves */}
           {isVariegated && (
             <>
@@ -260,22 +324,6 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
             </>
           )}
 
-          {/* Hanging Fruits */}
-          <rect x="7" y="8" width="2" height="2" fill={fruitPal.main} />
-          <rect x="7" y="8" width="1" height="1" fill={fruitPal.light} />
-          <rect x="15" y="9" width="2" height="2" fill={fruitAlt.main} />
-          <rect x="15" y="9" width="1" height="1" fill={fruitAlt.light} />
-          <rect x="11" y="6" width="2" height="2" fill={fruitPal.main} />
-          <rect x="11" y="6" width="1" height="1" fill={fruitPal.light} />
-
-          {/* Glowing fruit halo */}
-          {isGlowing && (
-            <>
-              <rect x="6" y="7" width="4" height="4" fill={fruitPal.light} opacity="0.28" />
-              <rect x="14" y="8" width="4" height="4" fill={fruitPal.light} opacity="0.28" />
-            </>
-          )}
-
           {/* Shimmering sparkles */}
           {isShimmering && (
             <>
@@ -286,6 +334,8 @@ export function PixelTree({ art, progress, mode, size = 112, locked = false }: P
           )}
         </>
       )}
+      </g>
+      </g>
     </svg>
   );
 }
@@ -312,7 +362,7 @@ export function PixelSeedIcon({
       height={size}
       viewBox="0 0 16 16"
       shapeRendering="crispEdges"
-      className="shrink-0 select-none"
+      className="fx-idle shrink-0 select-none"
     >
       {isHeritage && (
         <rect x="1" y="1" width="14" height="14" rx="2" fill="#fbbf24" opacity="0.18" />
@@ -327,13 +377,15 @@ export function PixelSeedIcon({
       <rect x="5" y="11" width="6" height="2" fill={fruit.dark} />
       <rect x="6" y="13" width="4" height="1" fill={fruit.dark} />
       {/* Highlight */}
-      <rect x="6" y="5" width="2" height="2" fill={fruit.light} />
+      <rect x="6" y="5" width="2" height="2" fill={fruit.light} className="fx-glint" />
       <rect x="5" y="7" width="1" height="2" fill={fruit.light} />
       {/* Leaf crest */}
-      <rect x="9" y="2" width="3" height="2" fill={leaf.main} />
-      <rect x="10" y="2" width="1" height="1" fill={leaf.light} />
+      <g className="fx-leaf">
+        <rect x="9" y="2" width="3" height="2" fill={leaf.main} />
+        <rect x="10" y="2" width="1" height="1" fill={leaf.light} />
+      </g>
       {(art ? art.traits : genome?.traits ?? []).includes("shimmering") && (
-        <rect x="2" y="3" width="2" height="2" fill="#fde047" />
+        <rect x="2" y="3" width="2" height="2" fill="#fde047" className="fx-blink" />
       )}
     </svg>
   );
@@ -358,19 +410,21 @@ export function PixelFruitIcon({
       height={size}
       viewBox="0 0 16 16"
       shapeRendering="crispEdges"
-      className="shrink-0 select-none"
+      className="fx-idle shrink-0 select-none"
     >
       {/* Stem & leaf */}
       <rect x="7" y="2" width="2" height="2" fill="#7c4a2d" />
-      <rect x="9" y="2" width="3" height="2" fill={leaf.main} />
-      <rect x="10" y="2" width="1" height="1" fill={leaf.light} />
+      <g className="fx-leaf">
+        <rect x="9" y="2" width="3" height="2" fill={leaf.main} />
+        <rect x="10" y="2" width="1" height="1" fill={leaf.light} />
+      </g>
 
       {shape === "star" ? (
         <>
           <rect x="7" y="4" width="2" height="9" fill={fruit.main} />
           <rect x="3" y="7" width="10" height="2" fill={fruit.main} />
           <rect x="5" y="5" width="6" height="6" fill={fruit.main} />
-          <rect x="6" y="6" width="2" height="2" fill={fruit.light} />
+          <rect x="6" y="6" width="2" height="2" fill={fruit.light} className="fx-glint" />
         </>
       ) : shape === "spiky" ? (
         <>
@@ -380,32 +434,32 @@ export function PixelFruitIcon({
           <rect x="12" y="5" width="1" height="2" fill={fruit.dark} />
           <rect x="3" y="9" width="1" height="2" fill={fruit.dark} />
           <rect x="12" y="9" width="1" height="2" fill={fruit.dark} />
-          <rect x="6" y="5" width="2" height="2" fill={fruit.light} />
+          <rect x="6" y="5" width="2" height="2" fill={fruit.light} className="fx-glint" />
         </>
       ) : shape === "pear" ? (
         <>
           <rect x="6" y="4" width="4" height="3" fill={fruit.main} />
           <rect x="5" y="7" width="6" height="4" fill={fruit.main} />
           <rect x="4" y="9" width="8" height="3" fill={fruit.dark} />
-          <rect x="6" y="6" width="2" height="2" fill={fruit.light} />
+          <rect x="6" y="6" width="2" height="2" fill={fruit.light} className="fx-glint" />
         </>
       ) : (
         <>
           <rect x="5" y="4" width="6" height="2" fill={fruit.main} />
           <rect x="4" y="6" width="8" height="5" fill={fruit.main} />
           <rect x="5" y="11" width="6" height="2" fill={fruit.dark} />
-          <rect x="5" y="6" width="2" height="2" fill={fruit.light} />
+          <rect x="5" y="6" width="2" height="2" fill={fruit.light} className="fx-glint" />
         </>
       )}
 
       {mutation === "golden" && (
-        <rect x="2" y="3" width="2" height="2" fill="#fde047" />
+        <rect x="2" y="3" width="2" height="2" fill="#fde047" className="fx-blink" />
       )}
       {mutation === "starlit" && (
-        <rect x="12" y="3" width="2" height="2" fill="#c084fc" />
+        <rect x="12" y="3" width="2" height="2" fill="#c084fc" className="fx-blink" />
       )}
       {mutation === "rainbow" && (
-        <rect x="2" y="11" width="2" height="2" fill="#f472b6" />
+        <rect x="2" y="11" width="2" height="2" fill="#f472b6" className="fx-blink" />
       )}
     </svg>
   );

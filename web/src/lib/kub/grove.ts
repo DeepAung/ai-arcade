@@ -109,7 +109,7 @@ export interface ChainSeedEntry {
  * Seeds the address owns now (history minus burned or transferred), decoded with seedFromChain. Reloads the
  * registry when a seed belongs to a line it does not have yet (a line discovered after it was read).
  */
-export async function readOwnedSeeds(owner: string, registry: Registry): Promise<{ seeds: ChainSeedEntry[]; registry: Registry }> {
+export async function readOwnedSeeds(owner: string, registry: Registry): Promise<{ seeds: ChainSeedEntry[]; registry: Registry; bredLines: string[] }> {
   requireConfigured();
   const nft = new Contract(CONTRACTS.groveNft, nftIface, getReadProvider());
   const ids: bigint[] = [...(await nft.getSeedHistoryIds(owner))];
@@ -121,14 +121,17 @@ export async function readOwnedSeeds(owner: string, registry: Registry): Promise
   ]);
   const res = await multicall(calls);
   const raw: { id: bigint; s: ChainSeed; pending: boolean }[] = [];
+  const bred = new Set<string>(); // lines of every seed this wallet bred; the data of a used-up seed stays readable
   uniq.forEach((id, i) => {
     const o = res[3 * i];
     const s = res[3 * i + 1];
+    const data = s?.[0] as unknown as ChainSeed | undefined;
+    if (data && data.breeder?.toLowerCase() === owner.toLowerCase()) bred.add(chainLineKey(data.line));
     if (!o || !s || String(o[0]).toLowerCase() !== owner.toLowerCase()) return;
     raw.push({ id, s: s[0] as unknown as ChainSeed, pending: Boolean(res[3 * i + 2]?.[0]) });
   });
   let reg = registry;
-  if (raw.some((r) => !reg.lines[chainLineKey(r.s.line)])) reg = await readRegistry();
+  if ([...bred, ...raw.map((r) => chainLineKey(r.s.line))].some((key) => !reg.lines[key])) reg = await readRegistry();
   const seeds = raw
     .filter((r) => reg.lines[chainLineKey(r.s.line)])
     .map((r) => ({
@@ -138,7 +141,7 @@ export async function readOwnedSeeds(owner: string, registry: Registry): Promise
       lineId: Number(r.s.line),
     }))
     .sort((a, b) => a.tokenId - b.tokenId);
-  return { seeds, registry: reg };
+  return { seeds, registry: reg, bredLines: [...bred] };
 }
 
 export interface WorldRecord {

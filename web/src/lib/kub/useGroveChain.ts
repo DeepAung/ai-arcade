@@ -101,6 +101,8 @@ export interface GroveChain {
   seeds: ChainSeedEntry[];
   records: WorldRecord[];
   balances: Balances | null;
+  /** Lines this wallet bred a seed of, used up or not (founder or not). */
+  bredLines: string[];
   /** Lines this wallet discovered and has not named yet. */
   unnamedLines: LineDef[];
   loading: boolean;
@@ -136,6 +138,7 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
   const registryRef = useRef(registry);
   registryRef.current = registry;
   const [seeds, setSeeds] = useState<ChainSeedEntry[]>([]);
+  const [bredLines, setBredLines] = useState<string[]>([]);
   const [records, setRecords] = useState<WorldRecord[]>([]);
   const [balances, setBalances] = useState<Balances | null>(null);
   const [loading, setLoading] = useState(false);
@@ -152,12 +155,13 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
     try {
       const reg = await readRegistry();
       const [owned, recs, bal] = await Promise.all([
-        address ? readOwnedSeeds(address, reg) : Promise.resolve({ seeds: [] as ChainSeedEntry[], registry: reg }),
+        address ? readOwnedSeeds(address, reg) : Promise.resolve({ seeds: [] as ChainSeedEntry[], registry: reg, bredLines: [] as string[] }),
         readRecords().catch(() => [] as WorldRecord[]), // older deploys have no records
         address ? readBalances(address) : Promise.resolve(null),
       ]);
       setRegistry(owned.registry);
       setSeeds(owned.seeds);
+      setBredLines(owned.bredLines);
       setRecords(recs);
       setBalances(bal);
     } catch (e) {
@@ -195,6 +199,7 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
   const disconnect = useCallback(() => {
     setOwn(null);
     setSeeds([]);
+    setBredLines([]);
     setBalances(null);
     setWrongNetwork(false);
   }, []);
@@ -301,6 +306,7 @@ export function useGroveChain(opts: GroveChainOptions = {}): GroveChain {
     seeds,
     records,
     balances,
+    bredLines,
     unnamedLines,
     loading,
     busy: inFlight > 0,
