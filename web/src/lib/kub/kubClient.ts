@@ -66,9 +66,21 @@ export function isKubChain(chainId: number | undefined): boolean {
   return chainId === KUB_NET.id;
 }
 
-/** Reads the wallet's live chain (not the value cached at connect time) and throws unless it is the app's KUB network. */
+/**
+ * Reads the wallet's live chain (not the value cached at connect time). On the wrong chain it asks the wallet to
+ * switch (adding KUB first when unknown); this only runs from a player's own click on a chain action.
+ * Throws if the player refuses or the wallet stays on another chain.
+ */
 export async function assertKubNetwork(provider: BrowserProvider): Promise<void> {
-  const chainId = parseInt((await provider.send("eth_chainId", [])) as string, 16);
+  const read = async () => parseInt((await provider.send("eth_chainId", [])) as string, 16);
+  let chainId = await read();
+  if (isKubChain(chainId)) return;
+  try {
+    await switchToKubNetwork({ request: ({ method, params }) => provider.send(method, (params ?? []) as unknown[]) } as EIP1193Provider);
+    chainId = await read();
+  } catch {
+    /* refused or unsupported: fall through to the error below */
+  }
   if (!isKubChain(chainId)) {
     throw new Error(`Your wallet is on another network (chain ${chainId}). Switch it to ${KUB_NET.name} (chain ${KUB_NET.id}) and try again.`);
   }
@@ -85,7 +97,9 @@ export async function switchToKubNetwork(raw: EIP1193Provider): Promise<void> {
       params: [{ chainId: KUB_NET.hex }],
     });
   } catch (err: unknown) {
-    const code = (err as { code?: number })?.code;
+    // ethers wraps wallet errors: the EIP-1193 code can sit on err, err.error or err.info.error
+    const e = err as { code?: unknown; error?: { code?: unknown }; info?: { error?: { code?: unknown } } };
+    const code = [e?.code, e?.error?.code, e?.info?.error?.code].find((c) => typeof c === "number");
     if (code === 4902) {
       await raw.request({
         method: "wallet_addEthereumChain",
@@ -138,7 +152,7 @@ export async function connectInjectedKubWallet(preferredRdns?: string): Promise<
   // No automatic network switch: the UI shows a one-tap "Switch network" button instead.
 
   const chainIdHex = (await chosen.provider.request({ method: "eth_chainId" })) as string;
-  const provider = new BrowserProvider(chosen.provider);
+  const provider = new BrowserProvider(chosen.provider, "any"); // "any": keep working after the wallet switches chain
   provider.pollingInterval = 12_000;
   const signer = await provider.getSigner();
   const address = await signer.getAddress();
@@ -177,7 +191,7 @@ export async function connectWalletConnectKub(): Promise<{
     await wc.connect();
   }
   const raw = wc as unknown as EIP1193Provider;
-  const provider = new BrowserProvider(raw);
+  const provider = new BrowserProvider(raw, "any");
   provider.pollingInterval = 12_000;
   const signer = await provider.getSigner();
   const address = await signer.getAddress();
