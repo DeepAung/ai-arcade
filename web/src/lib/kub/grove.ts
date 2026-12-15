@@ -16,7 +16,7 @@ import {
   type Registry,
   type Seed,
 } from "@/game/spec";
-import { CLAIM_RECORD, ERC20_ABI, GAME_ABI, MULTICALL3_ABI, MULTICALL3_ADDRESS, NFT_ABI, USDT_BOOSTERS, claimRecordArgs, type BoosterId } from "./abi";
+import { CLAIM_RECORD, ERC20_ABI, GAME_ABI, MULTICALL3_ABI, MULTICALL3_ADDRESS, NFT_ABI, USDT_BOOSTERS, type BoosterId } from "./abi";
 import { CONTRACTS, IS_MAINNET, POLL_MS } from "./config";
 import { getReadProvider, legacyGasOpts } from "./rpc";
 
@@ -428,18 +428,16 @@ export async function txNameLine(provider: BrowserProvider, lineId: number, name
   return { hash: rc.hash };
 }
 
-/** World record claim. Arguments follow CLAIM_RECORD in abi.ts (weightG is dropped once the chain computes it). */
+/** World record claim. Weight is computed on chain (fruitWeightG); any UI weight is display-only. */
 export async function txClaimRecord(
   provider: BrowserProvider,
   rollId: bigint,
   fruit: number,
-  weightG: number,
   onTx?: OnTx,
 ): Promise<{ hash: string; broken: boolean }> {
   if (!CLAIM_RECORD) throw new Error("World records are disabled in this build");
   const game = await gameWrite(provider);
-  const args = claimRecordArgs(rollId, fruit, weightG);
-  const rc = await sendTx("Claim record", (gas) => game.claimRecord(...args, gas), onTx);
+  const rc = await sendTx("Claim record", (gas) => game.claimRecord(rollId, fruit, gas), onTx);
   const broken = parseLogs(gameIface, CONTRACTS.groveGame, rc.logs).some((p) => p.name === "RecordBroken");
   return { hash: rc.hash, broken };
 }
