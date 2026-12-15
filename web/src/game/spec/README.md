@@ -84,6 +84,24 @@ fruitColor, pattern), `lookName`, `lookCode(line)`. `cultivarCode(seed)` = `line
 **Prices**: `fruitPrice`, `sellOptions`, `auctionSettlement`, `seedPrice` (`economy.ts`: weight factor cap x1.5, merchant cap 16,000,
 Codex trophy, auction fee).
 
+**Goals: daily order board** (off chain, same board for everyone each day)
+```ts
+import { dayIndex, dailyOrders, fillOrder } from "@/game/spec";
+const today = dayIndex(Date.now());          // Bangkok day by default (tz offset is the 2nd argument)
+const orders = dailyOrders(today);           // 3-5 orders: line, minTier, minQuality, count, reward (2-3x merchantValue)
+const fill = fillOrder(orders[0], myFruits); // { complete, use: fruit indices (cheapest first), missing }
+```
+Better fruit counts (tier and quality are minimums). Pass `{ lines }` to ask for discovered lines too. Track which
+order ids are done in UI state; the board itself is recomputed from the day.
+
+**Goals: daily login streak**
+```ts
+import { claimStreak, streakStatus, NEW_STREAK } from "@/game/spec";
+const { state, reward, reset } = claimStreak(saved ?? NEW_STREAK, dayIndex(Date.now())); // reward null = already claimed
+```
+Days 1-7: 5, 5, 10, 10, 10, 10, then 30 coins + a Bloom Feed; the week repeats. Missing a day resets to day 1.
+A full week is worth 120 (Bloom Feed at shop price 40), under two base harvests (~130).
+
 ## Config (`config.ts`, one object: `DEFAULT_PARAMS`)
 
 Every function takes an optional last `params` argument. Values marked `[chain]` are hardcoded in the contract:

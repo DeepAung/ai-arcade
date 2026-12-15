@@ -39,3 +39,21 @@ export {
 export { growSeconds, growRng, baseGrowSeconds, growFactorFp } from "./growth.ts";
 export { harvest, harvestCycles, harvestsLeft, fruitCount, fruitPrice, mutationChancePpm, fruitMutationChancePpm } from "./harvest.ts";
 export { SEED_PRICES, BUFFS, BUFF_PRICES, seedPrice, sellOptions, auctionSettlement, type BuffId, type SellOptions, type SellContext } from "./economy.ts";
+export {
+  dayIndex,
+  orderDaySeed,
+  dailyOrders,
+  orderMatches,
+  fillOrder,
+  claimStreak,
+  streakStatus,
+  streakWeekValue,
+  NEW_STREAK,
+  DEFAULT_TZ_OFFSET_MINUTES,
+  type Order,
+  type OrderOptions,
+  type OrderFill,
+  type StreakState,
+  type StreakReward,
+  type StreakClaim,
+} from "./goals.ts";
