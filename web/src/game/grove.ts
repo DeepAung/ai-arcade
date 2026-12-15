@@ -88,7 +88,6 @@ export interface GroveState {
   /** Lines whose Codex trophy was taken (once per line). */
   codexTrophies: string[];
   // Chain bookkeeping, read by the wallet panel.
-  unclaimedOnChainCoins: number;
   kubTxHistory: { hash: string; label: string; timestamp: number }[];
   solanaTxHistory: { sig: string; label: string; timestamp: number }[];
 }
@@ -110,7 +109,6 @@ export function createGrove(now = Date.now()): GroveState {
     weatherUntil: now + WEATHER_MS,
     nextId: STARTER_LINES.length + 1,
     codexTrophies: [],
-    unclaimedOnChainCoins: 0,
     kubTxHistory: [],
     solanaTxHistory: [],
   };
@@ -368,7 +366,7 @@ export function sellToMerchant(state: GroveState): { state: GroveState; earned: 
   const fruits = state.fruits.filter((f) => merchantPay(f) === null);
   return {
     earned,
-    state: { ...state, fruits, coins: state.coins + earned, unclaimedOnChainCoins: state.unclaimedOnChainCoins + earned },
+    state: { ...state, fruits, coins: state.coins + earned },
   };
 }
 

@@ -27,7 +27,7 @@ const silkscreen = localFont({
 export const metadata: Metadata = {
   title: "Pixel Grove — On-Chain Seed Splicing on KUB Chain",
   description:
-    "Splice pixel seeds, breed rare cultivars with AI naming & Durian Entropy randomness, trade with USDT on KUB Chain, and unlock cross-chain Solana Sunberries.",
+    "Splice pixel seeds, breed rare cultivars with AI naming & Durian Entropy randomness, trade bred seeds for USDT on KUB Chain, and unlock the Solana Greenhouse Pass.",
 };
 
 export const viewport: Viewport = {

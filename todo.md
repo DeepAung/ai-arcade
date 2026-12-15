@@ -39,9 +39,10 @@ We are building section-by-section so each loop feels crisp, clear, and fun befo
 ---
 
 ## 4. Chain Integration, Polish & Submission (Priority #4 — before 17:40)
-- [ ] Wire finalized Sections 1–3 to **KUB Mainnet** contracts (`GroveToken`, `PixelGroveNFT`, `PixelGroveGameMainnet` + **Durian Entropy V2.1**)
-- [ ] Wire **USDT In-Game Utility** (`0x21Cd…350B` + **KUBLERX** KUB→USDT swap) (+250 bonus)
-- [ ] Wire **Solana Cross-Chain Integration** (Phantom / Solscan ↔ KubScan) (+250 bonus)
+- [ ] Wire finalized Sections 1–3 to **KUB Mainnet** contracts (`PixelGroveNFT`, `PixelGroveGameMainnet` + **Durian Entropy V2.1**, `PixelGroveMarket`, `SolanaGreenhousePass`)
+- [x] **USDT In-Game Utility**: seed market in USDT + boosters, KUBLERX KUB ↔ USDT swap (+250 bonus) — `docs/crypto-plan.md`
+- [x] **Solana Cross-Chain Integration**: Greenhouse Pass, SOL on devnet → server attestation → pass on KUB; any Wallet Standard wallet (+250 bonus)
+- [ ] Redeploy testnet with the market and the pass (`pnpm --dir contracts deploy:testnet`; needs `SOLANA_ATTESTER_ADDRESS`)
 - [ ] Deploy & verify contracts on **KUB Mainnet (chain ID 96)** (`pnpm --dir contracts deploy:mainnet`)
 - [ ] Deploy live web app (Vercel / EdgeOne Pages) & test on mobile
 - [ ] Run live Mainnet playthrough (capture Contract Address, Game Tx, USDT Tx, Solana Proof)

@@ -1,8 +1,10 @@
 const fs = require("fs");
 const path = require("path");
 const hre = require("hardhat");
+const { solanaAttesterAddress } = require("./attester");
 
 async function main() {
+  const attester = solanaAttesterAddress();
   const [deployer] = await hre.ethers.getSigners();
   console.log("Deploying to KUB Testnet with:", deployer.address);
   const balance = await hre.ethers.provider.getBalance(deployer.address);
@@ -17,28 +19,28 @@ async function main() {
   const usdtAddr = await mockUsdt.getAddress();
   console.log("MockUSDT:", usdtAddr);
 
-  const groveToken = await hre.ethers.deployContract("GroveToken", [], txOpts);
-  await groveToken.waitForDeployment();
-  const tokenAddr = await groveToken.getAddress();
-  console.log("GroveToken:", tokenAddr);
-
   const baseURI = process.env.METADATA_BASE_URI || "http://localhost:3000/api/metadata/";
   const groveNft = await hre.ethers.deployContract("PixelGroveNFT", [baseURI], txOpts);
   await groveNft.waitForDeployment();
   const nftAddr = await groveNft.getAddress();
   console.log("PixelGroveNFT:", nftAddr);
 
-  const game = await hre.ethers.deployContract(
-    "PixelGroveGameTestnet",
-    [tokenAddr, nftAddr, usdtAddr, deployer.address],
-    txOpts
-  );
+  const game = await hre.ethers.deployContract("PixelGroveGameTestnet", [nftAddr, usdtAddr, deployer.address], txOpts);
   await game.waitForDeployment();
   const gameAddr = await game.getAddress();
   console.log("PixelGroveGameTestnet:", gameAddr);
 
-  console.log("Linking GroveToken & PixelGroveNFT to Game...");
-  await (await groveToken.setGame(gameAddr, txOpts)).wait();
+  const market = await hre.ethers.deployContract("PixelGroveMarket", [nftAddr, gameAddr, usdtAddr, deployer.address], txOpts);
+  await market.waitForDeployment();
+  const marketAddr = await market.getAddress();
+  console.log("PixelGroveMarket:", marketAddr);
+
+  const pass = await hre.ethers.deployContract("SolanaGreenhousePass", [attester], txOpts);
+  await pass.waitForDeployment();
+  const passAddr = await pass.getAddress();
+  console.log("SolanaGreenhousePass:", passAddr, "attester", attester);
+
+  console.log("Linking PixelGroveNFT to Game...");
   await (await groveNft.setGame(gameAddr, txOpts)).wait();
 
   // Mint starter MockUSDT to deployer for immediate testing
@@ -53,9 +55,10 @@ async function main() {
     deployedAt: new Date().toISOString(),
     contracts: {
       MockUSDT: usdtAddr,
-      GroveToken: tokenAddr,
       PixelGroveNFT: nftAddr,
       PixelGroveGame: gameAddr,
+      PixelGroveMarket: marketAddr,
+      SolanaGreenhousePass: passAddr,
     },
   };
   fs.writeFileSync(path.join(outDir, "testnet.json"), JSON.stringify(summary, null, 2));

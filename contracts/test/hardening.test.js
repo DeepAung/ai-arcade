@@ -1,50 +1,8 @@
 const { expect } = require("chai");
-const { ethers, network } = require("hardhat");
-const { deployTestnet, fundAndApprove, mine, nextDay } = require("./helpers");
-
-const advance = (seconds) => network.provider.send("evm_increaseTime", [seconds]).then(() => mine(1));
+const { ethers } = require("hardhat");
+const { deployTestnet, fundAndApprove, mine } = require("./helpers");
 
 describe("Hardening", function () {
-  describe("claim rate limit (per address, 24h window from the first claim)", function () {
-    it("caps total claims per window, per address", async function () {
-      const { player, other, token, game } = await deployTestnet();
-      const perCall = await game.MAX_CLAIM_PER_CALL();
-      const perWindow = await game.MAX_CLAIM_PER_WINDOW();
-      expect(perWindow).to.equal(perCall * 2n);
-
-      await game.connect(player).claimHarvestCoins(perCall);
-      await game.connect(player).claimHarvestCoins(perCall);
-      await expect(game.connect(player).claimHarvestCoins(1)).to.be.revertedWith("daily claim cap");
-      expect(await token.balanceOf(player.address)).to.equal(perWindow);
-
-      await game.connect(other).claimHarvestCoins(perCall); // other addresses are independent
-    });
-
-    it("the window starts at the first claim and resets after 24h, not sliding on later claims", async function () {
-      const { player, token, game } = await deployTestnet();
-      const perCall = await game.MAX_CLAIM_PER_CALL();
-
-      await game.connect(player).claimHarvestCoins(perCall); // window opens
-      await advance(12 * 3600);
-      await game.connect(player).claimHarvestCoins(perCall);
-      await expect(game.connect(player).claimHarvestCoins(1)).to.be.revertedWith("daily claim cap");
-
-      await advance(12 * 3600 + 5); // > 24h after the FIRST claim
-      await game.connect(player).claimHarvestCoins(perCall);
-      expect(await token.balanceOf(player.address)).to.equal(perCall * 3n);
-    });
-
-    it("a rejected claim does not consume allowance", async function () {
-      const { player, game } = await deployTestnet();
-      const perCall = await game.MAX_CLAIM_PER_CALL();
-      await game.connect(player).claimHarvestCoins(perCall);
-      await game.connect(player).claimHarvestCoins(perCall);
-      await expect(game.connect(player).claimHarvestCoins(perCall + 1n)).to.be.revertedWith("invalid claim");
-      await nextDay();
-      await game.connect(player).claimHarvestCoins(perCall);
-    });
-  });
-
   describe("no stranded KUB in the USDT shop", function () {
     it("items 1 and 2 reject any KUB and take no USDT", async function () {
       const { player, usdt, treasury, game } = await deployTestnet();

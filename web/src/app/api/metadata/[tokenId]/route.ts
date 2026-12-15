@@ -26,7 +26,7 @@ export async function GET(
   return NextResponse.json({
     name: `Pixel Grove Heritage Seed #${idNum}`,
     description:
-      "On-chain Heritage Seed NFT bred in Pixel Grove on KUB Mainnet. Tracks V/B/L genes, cultivar traits, 3-harvest lifecycle, and Solana Cross-Chain Passport.",
+      "On-chain seed NFT from Pixel Grove on KUB Chain. Its line, V/B/L genes and traits were rolled on chain; bred seeds trade for USDT on the Pixel Grove market.",
     image,
     external_url: process.env.NEXT_PUBLIC_APP_URL || "https://pixel-grove.vercel.app",
     attributes: [

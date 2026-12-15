@@ -524,7 +524,6 @@ export function createInitialState(): GameState {
 
   return {
     coins: 450,
-    unclaimedOnChainCoins: 0,
     totalHarvests: 0,
     totalSplices: 0,
     arcadeMode: true,

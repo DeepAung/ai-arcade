@@ -2,19 +2,6 @@ const { expect } = require("chai");
 const { deployTestnet, fundAndApprove } = require("./helpers");
 
 describe("Game logic (shared base)", function () {
-  describe("claimHarvestCoins", function () {
-    it("rejects zero and over-cap claims, accepts the cap exactly", async function () {
-      const { player, token, game } = await deployTestnet();
-      await expect(game.connect(player).claimHarvestCoins(0)).to.be.revertedWith("invalid claim");
-      const cap = await game.MAX_CLAIM_PER_CALL();
-      await expect(game.connect(player).claimHarvestCoins(cap + 1n)).to.be.revertedWith("invalid claim");
-      await expect(game.connect(player).claimHarvestCoins(cap))
-        .to.emit(game, "HarvestCoinsClaimed")
-        .withArgs(player.address, cap);
-      expect(await token.balanceOf(player.address)).to.equal(cap);
-    });
-  });
-
   describe("mintBaseSeed", function () {
     it("mints a free starting seed of a base line with the line's centre genes", async function () {
       const { player, nft, game } = await deployTestnet();
@@ -76,44 +63,6 @@ describe("Game logic (shared base)", function () {
       const { player, game } = await deployTestnet();
       await expect(game.connect(player).buyUsdtBooster(0)).to.be.revertedWith("unknown item");
       await expect(game.connect(player).buyUsdtBooster(4)).to.be.revertedWith("unknown item");
-    });
-  });
-
-  describe("Solana cross-chain", function () {
-    const sig = (n, c = "a") => c.repeat(n);
-
-    it("requires a signature of at least 32 chars", async function () {
-      const { player, game } = await deployTestnet();
-      await expect(game.connect(player).claimSolanaSunberry(sig(31))).to.be.revertedWith("invalid solana sig");
-      await game.connect(player).claimSolanaSunberry(sig(32));
-    });
-
-    it("mints a Moon Lychee seed with the proof attached and blocks replay by anyone", async function () {
-      const { player, other, nft, game } = await deployTestnet();
-      await expect(game.connect(player).claimSolanaSunberry(sig(40)))
-        .to.emit(game, "SolanaSunberryClaimed")
-        .withArgs(player.address, 1, sig(40));
-      const s = await nft.getSeed(1);
-      expect(s.line).to.equal(8); // Moon Lychee
-      expect([s.v, s.b, s.l].map(Number)).to.deep.equal([3, 3, 9]);
-      expect(s.solanaPassport).to.equal(sig(40));
-      expect(s.breeder).to.equal(player.address);
-      expect(await game.usedSolanaTx(ethers.keccak256(ethers.toUtf8Bytes(sig(40))))).to.equal(true);
-
-      await expect(game.connect(other).claimSolanaSunberry(sig(40))).to.be.revertedWith("solana tx already used");
-      await game.connect(other).claimSolanaSunberry(sig(41)); // different sig is fine
-    });
-
-    it("stampSolanaPassport: owner only, signature longer than 16 chars", async function () {
-      const { player, other, nft, game } = await deployTestnet();
-      await game.connect(player).mintBaseSeed(1);
-      const id = 1n;
-      await expect(game.connect(other).stampSolanaPassport(id, sig(40))).to.be.revertedWith("not owner");
-      await expect(game.connect(player).stampSolanaPassport(id, sig(16))).to.be.revertedWith("bad solana tx");
-      await expect(game.connect(player).stampSolanaPassport(id, sig(17)))
-        .to.emit(nft, "SolanaPassportLinked")
-        .withArgs(id, sig(17));
-      expect((await nft.getSeed(id)).solanaPassport).to.equal(sig(17));
     });
   });
 });

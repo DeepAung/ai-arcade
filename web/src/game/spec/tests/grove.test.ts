@@ -141,7 +141,7 @@ test("selling: the merchant pays up to the cap; fruit above it stays and gets th
   const sold = sellToMerchant(g);
   assert.equal(sold.earned, 100 + cap + 5);
   assert.deepEqual(sold.state.fruits.map((x) => x.id), [3, 4]);
-  assert.equal(sold.state.unclaimedOnChainCoins, sold.earned);
+  assert.equal(sold.state.coins, g.coins + sold.earned);
   const t1 = takeTrophy(sold.state, 3);
   assert.equal(t1.coins, DEFAULT_PARAMS.codexTrophyCoins);
   assert.deepEqual(t1.state.fruits.map((x) => x.id), [4]);

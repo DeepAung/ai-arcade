@@ -6,7 +6,7 @@ import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 /// @dev A plant gives at most 3 harvest cycles (the spec's maximum, Evergreen).
 uint8 constant MAX_CYCLES = 3;
 
-/// @title PixelGroveNFT — Seed NFTs (a seed is also the plant grown from it) with a Solana Passport link
+/// @title PixelGroveNFT — Seed NFTs (a seed is also the plant grown from it)
 /// @dev Compiled with evmVersion: "istanbul" and @openzeppelin/contracts@5.0.2. Uses _mint (not _safeMint) for KUB Wallet smart accounts.
 ///      Looks belong to the line (the game's registry); a seed carries its line, numeric genes and traits.
 contract PixelGroveNFT is ERC721 {
@@ -23,7 +23,6 @@ contract PixelGroveNFT is ERC721 {
         uint32 cloneOf;       // seed returned at harvest: the plant it copies, else 0
         uint64 rollId;        // the randomness roll that made this seed (its rng is stored in the game)
         address breeder;
-        string solanaPassport; // Solana tx signature linking KUB NFT <-> Solana
     }
 
     address public game;
@@ -32,11 +31,11 @@ contract PixelGroveNFT is ERC721 {
     string private _base;
 
     mapping(uint256 => SeedData) private _seeds;
-    mapping(address => uint256[]) private _ownedList;
+    mapping(address => uint256[]) private _ownedList; // every seed an address ever received (mint or transfer)
+    mapping(address => mapping(uint256 => bool)) private _inOwnedList;
 
     event SeedMinted(uint256 indexed tokenId, address indexed breeder, uint16 line);
     event SeedHarvestRecorded(uint256 indexed tokenId, uint8 harvestsUsed);
-    event SolanaPassportLinked(uint256 indexed tokenId, string solanaTx);
 
     constructor(string memory baseURI_) ERC721("Pixel Grove Seeds", "PGSEED") {
         _deployer = msg.sender;
@@ -61,7 +60,6 @@ contract PixelGroveNFT is ERC721 {
     function mintSeed(address to, SeedData calldata data) external onlyGame returns (uint256 id) {
         id = ++nextId;
         _seeds[id] = data;
-        _ownedList[to].push(id);
         _mint(to, id); // _mint (not _safeMint) avoids revert on KUB Wallet smart accounts
         emit SeedMinted(id, to, data.line);
     }
@@ -80,22 +78,25 @@ contract PixelGroveNFT is ERC721 {
         return s.harvestsUsed;
     }
 
-    function linkSolanaPassport(uint256 tokenId, string calldata solanaTx) external onlyGame {
-        require(bytes(solanaTx).length > 16, "bad solana tx");
-        _seeds[tokenId].solanaPassport = solanaTx;
-        emit SolanaPassportLinked(tokenId, solanaTx);
-    }
-
     function getSeed(uint256 tokenId) external view returns (SeedData memory) {
         return _seeds[tokenId];
     }
 
+    /// @notice Every seed `owner` ever received, minted or bought; check ownerOf for the ones it still holds.
     function getSeedHistoryIds(address owner) external view returns (uint256[] memory) {
         return _ownedList[owner];
     }
 
     function exists(uint256 tokenId) external view returns (bool) {
         return _ownerOf(tokenId) != address(0);
+    }
+
+    function _update(address to, uint256 tokenId, address auth) internal override returns (address from) {
+        from = super._update(to, tokenId, auth);
+        if (to != address(0) && !_inOwnedList[to][tokenId]) {
+            _inOwnedList[to][tokenId] = true;
+            _ownedList[to].push(tokenId);
+        }
     }
 
     function _baseURI() internal view override returns (string memory) {

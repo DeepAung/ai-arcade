@@ -4,7 +4,6 @@ pragma solidity 0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {EntropyLib} from "./entropy/EntropyLib.sol";
-import {GroveToken} from "./GroveToken.sol";
 import {MAX_CYCLES, PixelGroveNFT} from "./PixelGroveNFT.sol";
 
 /// @title PixelGroveGameBase — Pixel Grove Block 1-2 (spec rev 2): roll on chain, compute fruit in the browser
@@ -18,28 +17,16 @@ import {MAX_CYCLES, PixelGroveNFT} from "./PixelGroveNFT.sol";
 abstract contract PixelGroveGameBase {
     using SafeERC20 for IERC20;
 
-    GroveToken public immutable groveToken;
     PixelGroveNFT public immutable groveNft;
     IERC20 public immutable usdt;
     address public immutable treasury;
 
     // -------------------------------------------------------------------------
-    // USDT shop (6 decimals) and GROVE claims
+    // USDT shop (6 decimals)
     // -------------------------------------------------------------------------
     uint256 public constant PRICE_STARLIT_WEATHER = 50_000;  // 0.05 USDT
     uint256 public constant PRICE_POT_UNLOCK      = 100_000; // 0.10 USDT
     uint256 public constant PRICE_MYSTERY_POD     = 50_000;  // 0.05 USDT
-
-    uint256 public constant MAX_CLAIM_PER_CALL = 5_000 ether;
-
-    // Self-reported harvest earnings are unverifiable on-chain, so claims are rate-limited per address.
-    uint256 public constant CLAIM_WINDOW = 1 days;
-    uint256 public constant MAX_CLAIM_PER_WINDOW = 10_000 ether;
-    struct ClaimWindow {
-        uint64 start;
-        uint192 claimed;
-    }
-    mapping(address => ClaimWindow) public claimWindows;
 
     // -------------------------------------------------------------------------
     // Line registry (Block 1). Line id = index; 1..8 are the base lines in the order of
@@ -128,12 +115,7 @@ abstract contract PixelGroveGameBase {
     uint256 private constant S_SEED_RETURN = 15 << 24;
     uint256 private constant S_POD_LINE = 255 << 24;
 
-    // Replay protection for Solana Cross-Chain tx proofs
-    mapping(bytes32 => bool) public usedSolanaTx;
-
-    event HarvestCoinsClaimed(address indexed player, uint256 amount);
     event UsdtBoosterPurchased(address indexed player, uint8 itemType, uint256 usdtAmount, uint256 rollId);
-    event SolanaSunberryClaimed(address indexed player, uint256 tokenId, string solanaTxSig);
     event BreedRequested(uint256 indexed rollId, address indexed player, uint32 parentA, uint32 parentB);
     event HarvestRequested(uint256 indexed rollId, address indexed player, uint32 seedId);
     /// @notice `known` = the pair resolved without a discovery draw (same line, or a recipe already existed).
@@ -147,8 +129,7 @@ abstract contract PixelGroveGameBase {
     event LineDiscovered(uint16 indexed lineId, uint16 parentA, uint16 parentB, address indexed discoverer, uint256 rollId);
     event LineNamed(uint16 indexed lineId, address indexed by, string name);
 
-    constructor(address groveToken_, address groveNft_, address usdt_, address treasury_) {
-        groveToken = GroveToken(groveToken_);
+    constructor(address groveNft_, address usdt_, address treasury_) {
         groveNft = PixelGroveNFT(groveNft_);
         usdt = IERC20(usdt_);
         treasury = treasury_;
@@ -203,7 +184,7 @@ abstract contract PixelGroveGameBase {
         return lines.length;
     }
 
-    /// @dev A starting seed (minted, pod, Solana) has no parents and is never used up. Every seed from a breed
+    /// @dev A starting seed (minted or pod) has no parents and is never used up. Every seed from a breed
     ///      burns when bred and has its trait's harvest cycles, also a child that fell back to a base line and
     ///      a copy of such a seed. Same rule as the browser (isSeedConsumed: parentA == 0 && parentB == 0).
     function _isStarter(PixelGroveNFT.SeedData memory s) private pure returns (bool) {
@@ -223,24 +204,6 @@ abstract contract PixelGroveGameBase {
     /// @notice Allele at `locus` (0..4) and `side` (0..1) of a line's locked genotype. Index into LOCI[locus].alleles.
     function alleleOf(uint64 genotype, uint256 locus, uint256 side) public pure returns (uint8) {
         return uint8((uint256(genotype) >> (8 * locus + 4 * side)) & 0xf);
-    }
-
-    // -------------------------------------------------------------------------
-    // 1. GROVE claims (harvest earnings -> on-chain ERC-20), rate-limited per address
-    // -------------------------------------------------------------------------
-    function claimHarvestCoins(uint256 amountWei) external {
-        require(amountWei > 0 && amountWei <= MAX_CLAIM_PER_CALL, "invalid claim");
-
-        ClaimWindow storage w = claimWindows[msg.sender];
-        if (block.timestamp >= uint256(w.start) + CLAIM_WINDOW) {
-            w.start = uint64(block.timestamp);
-            w.claimed = 0;
-        }
-        require(uint256(w.claimed) + amountWei <= MAX_CLAIM_PER_WINDOW, "daily claim cap");
-        w.claimed += uint192(amountWei);
-
-        groveToken.mint(msg.sender, amountWei);
-        emit HarvestCoinsClaimed(msg.sender, amountWei);
     }
 
     // -------------------------------------------------------------------------
@@ -265,15 +228,14 @@ abstract contract PixelGroveGameBase {
             parentB: 0,
             cloneOf: 0,
             rollId: 0,
-            breeder: to,
-            solanaPassport: ""
+            breeder: to
         });
     }
 
     // -------------------------------------------------------------------------
     // 3. Breed: one roll settles the child's line, numeric genes and traits
     // -------------------------------------------------------------------------
-    /// @notice Only seeds that did not come from a breed are never used up (minted, pod, Solana). Every seed from a
+    /// @notice Only seeds that did not come from a breed are never used up (minted or pod). Every seed from a
     ///         breed is used up here, also a child that fell back to a base line. A planted seed cannot be bred.
     function breed(uint256 seedA, uint256 seedB) external payable returns (uint256 rollId) {
         require(seedA != seedB, "same seed");
@@ -475,26 +437,6 @@ abstract contract PixelGroveGameBase {
             (bool ok, ) = msg.sender.call{value: msg.value - rFee}("");
             require(ok, "refund");
         }
-    }
-
-    // -------------------------------------------------------------------------
-    // 6. Solana Cross-Chain Integration (+250 Bonus): a Moon Lychee seed with the proof attached
-    // -------------------------------------------------------------------------
-    function claimSolanaSunberry(string calldata solanaTxSig) external returns (uint256 tokenId) {
-        require(bytes(solanaTxSig).length >= 32, "invalid solana sig");
-        bytes32 sigHash = keccak256(bytes(solanaTxSig));
-        require(!usedSolanaTx[sigHash], "solana tx already used");
-        usedSolanaTx[sigHash] = true;
-
-        PixelGroveNFT.SeedData memory sd = _baseSeed(8, msg.sender); // 8 = Moon Lychee
-        sd.solanaPassport = solanaTxSig;
-        tokenId = groveNft.mintSeed(msg.sender, sd);
-        emit SolanaSunberryClaimed(msg.sender, tokenId, solanaTxSig);
-    }
-
-    function stampSolanaPassport(uint256 tokenId, string calldata solanaTxSig) external {
-        require(groveNft.ownerOf(tokenId) == msg.sender, "not owner");
-        groveNft.linkSolanaPassport(tokenId, solanaTxSig);
     }
 
     // -------------------------------------------------------------------------
@@ -757,7 +699,6 @@ abstract contract PixelGroveGameBase {
                 plant.cloneOf = r.seedId;
                 plant.rollId = uint64(id);
                 plant.breeder = r.player;
-                plant.solanaPassport = "";
                 seedReturned = uint32(groveNft.mintSeed(r.player, plant));
             }
             groveNft.recordHarvest(r.seedId, _cycles(plant.trait1, plant.trait2));
